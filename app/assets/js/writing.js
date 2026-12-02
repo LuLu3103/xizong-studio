@@ -247,24 +247,87 @@
     { key: 'score', label: '评分', icon: 'chart' }
   ];
 
-  function parseResult(raw) {
-    const text = String(raw || '');
-    const found = [];
-    const re = /(^|\n)\s*(?:#+\s*)?([1-8])\s*[．.、]\s*([^\n]{2,30})/g;
+  /* 中文序号 → 阿拉伯数字 */
+  const CN_NUM = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8 };
+
+  /* 归一化：去标点、空格、markdown 记号，用于标题相似度比较 */
+  function normTitle(t) {
+    return String(t || '').replace(/[\s*#_`>\-—·:：,，.。;；、()（）\[\]【】]/g, '');
+  }
+
+  /* 标题是否像某一节的标题（防止把正文里的编号列表当成章节） */
+  function titleLooksLike(num, title) {
+    const meta = SECTIONS[num - 1];
+    if (!meta) return false;
+    const a = normTitle(title);
+    const b = normTitle(meta.label);
+    if (!a || !b) return false;
+    if (a.indexOf(b) >= 0 || b.indexOf(a) >= 0) return true;
+    const set = {};
+    for (let i = 0; i < b.length; i++) set[b[i]] = 1;
+    let hit = 0;
+    for (let i = 0; i < a.length; i++) if (set[a[i]]) hit++;
+    return hit / Math.min(a.length, b.length) >= 0.5;
+  }
+
+  /* 扫描所有「编号 + 标题」候选行 */
+  function scanSections(text) {
+    const out = [];
+    const re = /(^|\n)[ \t]*(?:[>#*_\-]{0,6}[ \t]*)?(?:\*\*)?[ \t]*(?:([1-8])(?!\d)|([一二三四五六七八]))[ \t]*[．.、)）:：][ \t]*([^\n]{2,40})/g;
     let m;
     while ((m = re.exec(text)) !== null) {
-      found.push({ num: Number(m[2]), title: m[3].trim(), start: m.index + (m[1] ? 1 : 0) });
+      const num = m[2] ? Number(m[2]) : CN_NUM[m[3]];
+      if (!num) continue;
+      out.push({
+        num: num,
+        title: m[4].replace(/\*\*/g, '').trim(),
+        start: m.index + (m[1] ? 1 : 0)
+      });
     }
+    return out;
+  }
+
+  /**
+   * 从候选里挑出真正的章节：
+   *   1) 编号必须严格递增（正文里的 1. 2. 3. 列表在「4．」之后就不会再被收进来）
+   *   2) 同一编号只取第一次
+   *   3) strict 模式下标题还要像这一节的标题，避免把「1．第一段可以补充例子」当成第 1 节
+   */
+  function pickSections(cands, strict) {
+    const out = [];
+    const used = {};
+    let last = 0;
+    cands.forEach((c) => {
+      if (c.num <= last || used[c.num]) return;
+      if (strict && !titleLooksLike(c.num, c.title)) return;
+      used[c.num] = 1;
+      last = c.num;
+      out.push(c);
+    });
+    return out;
+  }
+
+  function parseResult(raw) {
+    const text = String(raw || '');
+    const cands = scanSections(text);
+    /* 先严格匹配；严格模式认不出两节以上时退回宽松（只要编号递增就收） */
+    let found = pickSections(cands, true);
+    if (found.length < 2) found = pickSections(cands, false);
     if (!found.length) return [{ key: 'all', label: '批改结果', icon: 'sparkle', body: text }];
 
     const out = [];
+    const seen = {};
     found.forEach((f, i) => {
       const end = i + 1 < found.length ? found[i + 1].start : text.length;
       const body = text.slice(f.start, end).replace(/^[^\n]*\n?/, '').trim();
       const meta = SECTIONS[f.num - 1] || { key: 'sec' + f.num, label: f.title, icon: 'list' };
+      if (seen[meta.key]) return;          /* 同一节只保留一张卡 */
+      seen[meta.key] = 1;
       out.push({ key: meta.key, label: meta.label, icon: meta.icon, body: body || '（空）' });
     });
-    return out;
+    /* 模型只写了标题没写内容的分节不渲染成空卡片 */
+    const nonEmpty = out.filter((s) => s.body && s.body !== '（空）');
+    return nonEmpty.length ? nonEmpty : out;
   }
 
   /* ======================= 渲染 ======================= */
