@@ -884,9 +884,6 @@ html[data-wide="on"] #readerBody > .stack {
 /* 统计面板里的环形与统计并排时，侧栏统计不必拉伸 */
 html[data-wide="on"] .stats-hero__side { flex: 1 1 0; }
 
-/* 转盘：转盘卡与「本次学习」并排，转盘保持方形不被拉伸 */
-html[data-wide="on"] .wheel__svg { max-width: 360px; }
-
 /* 横屏时导航改为左侧竖排胶囊，给内容让出纵向空间 */
 html[data-wide="on"] .tabbar {
   left: 14px;
@@ -991,11 +988,7 @@ html[data-wide="on"] .sheet__panel { max-width: 680px; }
 
 /* 桌面端逐页微调：让每块内容都有合适的宽度，而不是平均切三份 */
 @media (min-width: 1180px) and (hover: hover) and (pointer: fine) {
-  /* 今日：快捷入口整行铺开（6 个按钮横排），其余卡片按三列自然排布 */
-  html[data-wide="auto"] #app[data-route="today"] .quick-card,
-  html[data-wide="on"] #app[data-route="today"] .quick-card { grid-column: 1 / -1; }
-  html[data-wide="auto"] #app[data-route="today"] .quick-grid,
-  html[data-wide="on"] #app[data-route="today"] .quick-grid { grid-template-columns: repeat(6, 1fr); }
+  /* 今日：同步条整行铺开，其余卡片按三列自然排布 */
   html[data-wide="auto"] #app[data-route="today"] .sync-bar,
   html[data-wide="on"] #app[data-route="today"] .sync-bar { grid-column: 1 / -1; }
   /* 三列里每格较窄，环缩到 112 让文字不被挤 */
@@ -1046,20 +1039,6 @@ html[data-wide="on"] .sheet__panel { max-width: 680px; }
   html[data-wide="on"] .board-toolbar { display: flex; align-items: center; gap: 14px; }
   html[data-wide="auto"] .board-toolbar .search,
   html[data-wide="on"] .board-toolbar .search { flex: 1 1 auto; }
-
-  /* 转盘：左列放转盘（占两行），右列依次是今日任务栏与近 7 天 */
-  html[data-wide="auto"] #app[data-route="wheel"] .view > .stack,
-  html[data-wide="on"] #app[data-route="wheel"] .view > .stack {
-    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-  }
-  html[data-wide="auto"] #app[data-route="wheel"] .wheel-card,
-  html[data-wide="on"] #app[data-route="wheel"] .wheel-card { grid-row: span 2; }
-  html[data-wide="auto"] #app[data-route="wheel"] .focus-card,
-  html[data-wide="on"] #app[data-route="wheel"] .focus-card { grid-column: 1 / -1; }
-  html[data-wide="auto"] #app[data-route="wheel"] .wheel__svg,
-  html[data-wide="on"] #app[data-route="wheel"] .wheel__svg { max-width: 460px; }
-  html[data-wide="auto"] #app[data-route="wheel"] .wheel__hub,
-  html[data-wide="on"] #app[data-route="wheel"] .wheel__hub { width: 92px; height: 92px; }
 
   /* 作文：单栏居中，正文编辑区保持舒适行宽（940px） */
   html[data-wide="auto"] #app[data-route="writing"] .view > .stack,
@@ -1144,13 +1123,11 @@ html[data-wide="on"] #app[data-route="mnemonic"] .view > .stack {
   html[data-wide="auto"] #app[data-route="today"] .hero,
   html[data-wide="on"] #app[data-route="today"] .hero { grid-column: span 2; }
 
-  /* 第二行：讲义进度占两列，和口诀卡下方的留白互补 */
+  /* 第二行：讲义进度整行铺开，内部两套讲义并排 */
   html[data-wide="auto"] #app[data-route="today"] .mn-lecture,
-  html[data-wide="on"] #app[data-route="today"] .mn-lecture { grid-column: span 2; }
+  html[data-wide="on"] #app[data-route="today"] .mn-lecture { grid-column: 1 / -1; }
 
   /* 整行铺开的内容 */
-  html[data-wide="auto"] #app[data-route="today"] .quick-card,
-  html[data-wide="on"] #app[data-route="today"] .quick-card,
   html[data-wide="auto"] #app[data-route="today"] .sync-bar,
   html[data-wide="on"] #app[data-route="today"] .sync-bar { grid-column: 1 / -1; }
 

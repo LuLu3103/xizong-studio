@@ -119,19 +119,6 @@
           '<div class="stack stack--sm">' + setBars + '</div>' +
         '</section>' +
 
-        /* 功能入口 */
-        '<section class="card card--pad quick-card">' +
-          '<div class="card__head"><h2 class="card__title">' + icon('grid', 'ico--sm') + '快捷入口</h2></div>' +
-          '<div class="quick-grid">' +
-            '<button class="quick" data-act="go-board"><span class="quick__icon">' + icon('board', 'ico--lg') + '</span><span>进度看板</span></button>' +
-            '<button class="quick" data-act="go-mnemonic"><span class="quick__icon">' + icon('mnemonic', 'ico--lg') + '</span><span>口诀抽背</span></button>' +
-            '<button class="quick" data-act="go-reader"><span class="quick__icon">' + icon('reader', 'ico--lg') + '</span><span>讲义阅读</span></button>' +
-            '<button class="quick" data-act="go-writing"><span class="quick__icon">' + icon('writing', 'ico--lg') + '</span><span>作文批改</span></button>' +
-            '<button class="quick" data-act="open-stats"><span class="quick__icon">' + icon('chart', 'ico--lg') + '</span><span>学习统计</span></button>' +
-            '<button class="quick" data-act="share-poster"><span class="quick__icon">' + icon('share', 'ico--lg') + '</span><span>分享海报</span></button>' +
-          '</div>' +
-        '</section>' +
-
       '</div>';
   }
 
