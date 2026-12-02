@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="西综研习台">
+  <defs>
+    <linearGradient id="xzBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#8FBBFF"/>
+      <stop offset="55%" stop-color="#3B7BF6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="xzShine" x1="0" y1="0" x2="0.45" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.30"/>
+      <stop offset="62%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15.5" fill="url(#xzBg)"/>
+  <rect width="64" height="64" rx="15.5" fill="url(#xzShine)"/>
+  <path d="M32 17.6c-4.7-2.7-9.8-2.7-13.7 0v27.2c3.9-2.7 9-2.7 13.7 0"
+        fill="none" stroke="#FFFFFF" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M32 17.6c4.7-2.7 9.8-2.7 13.7 0v27.2c-3.9-2.7-9-2.7-13.7 0"
+        fill="none" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="3.5"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="32" cy="30.6" r="5.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.40" stroke-width="2.8"/>
+  <path d="M32 25.1a5.5 5.5 0 0 1 4.8 2.75" fill="none" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round"/>
+  <circle cx="32" cy="30.6" r="1.9" fill="#FFFFFF"/>
+</svg>
