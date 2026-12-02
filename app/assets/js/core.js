@@ -219,8 +219,8 @@
         Object.assign(done, data.done || {});
         Store.set(KEYS.done, done);
 
-        /* 口诀：收藏并集 / 已掌握并集 / 每日次数取大 */
-        const mn = Store.get(KEYS.mnemonic, { favs: [], mastered: {}, days: {} });
+        /* 口诀：收藏并集 / 已掌握并集 / 每日次数取大 / 操作时间取大 */
+        const mn = Store.get(KEYS.mnemonic, { favs: [], mastered: {}, days: {}, ts: {} });
         const inMn = data.mnemonic || {};
         const favSet = new Set(mn.favs || []);
         (inMn.favs || []).forEach((id) => { if (!favSet.has(id)) { mn.favs.push(id); favSet.add(id); } });
@@ -233,6 +233,15 @@
         Object.keys(inMn.days || {}).forEach((d) => {
           const v = Number(inMn.days[d]) || 0;
           if (v > (Number(mn.days[d]) || 0)) mn.days[d] = v;
+        });
+        mn.ts = mn.ts || {};
+        Object.keys(inMn.ts || {}).forEach((id) => {
+          const a = mn.ts[id] || {};
+          const b = inMn.ts[id] || {};
+          mn.ts[id] = {
+            f: Math.max(Number(a.f) || 0, Number(b.f) || 0),
+            m: Math.max(Number(a.m) || 0, Number(b.m) || 0)
+          };
         });
         Store.set(KEYS.mnemonic, mn);
 
@@ -724,7 +733,7 @@
       throw last;
     }
 
-    /** 作文数据上云前裁掉敏感字段：API Key 只留在本机，绝不进云端 */
+    /** 作文数据上云前裁剪：服务商配置（含 API Key）一并同步，方便换设备直接用 */
     function sanitizeEssay(e) {
       const src = e || {};
       return {
@@ -734,7 +743,9 @@
             id: p.id, name: p.name, baseUrl: p.baseUrl, builtin: !!p.builtin,
             models: Array.isArray(p.models) ? p.models.slice(0, 400) : [],
             model: p.model || '',
-            apiKey: ''
+            /* 多模型：selected 是可选模型池，model 是其中的默认模型 */
+            selected: Array.isArray(p.selected) ? p.selected.slice(0, 60) : [],
+            apiKey: typeof p.apiKey === 'string' ? p.apiKey : ''
           };
         }),
         activeId: src.activeId || '',
@@ -774,11 +785,12 @@
       const at = Date.now();
       if (kind === 'board') return { v: 4, at: at, done: value || [], del: del && del.board || {} };
       if (kind === 'mnemonic') return {
-        v: 5, at: at,
+        v: 6, at: at,
         m: {
           favs: (value && Array.isArray(value.favs)) ? value.favs.slice(0, 4000) : [],
           mastered: (value && value.mastered) || {},
-          days: (value && value.days) || {}
+          days: (value && value.days) || {},
+          ts: (value && value.ts) || {}
         }
       };
       return {
@@ -799,7 +811,8 @@
           mnemonic: {
             favs: Array.isArray(m.favs) ? m.favs : [],
             mastered: m.mastered && typeof m.mastered === 'object' ? m.mastered : {},
-            days: m.days && typeof m.days === 'object' ? m.days : {}
+            days: m.days && typeof m.days === 'object' ? m.days : {},
+            ts: m.ts && typeof m.ts === 'object' ? m.ts : {}
           },
           at: payload.at || 0
         };
@@ -837,33 +850,77 @@
       return { value: out, changed: changed, del: mine };
     }
 
-    /** 口诀：收藏取并集，已掌握取并集（保留较早时间），每日抽背次数取较大值 */
+    /**
+     * 口诀合并：
+     * - 收藏 / 已掌握 都用 ts[id].f / ts[id].m 做「最后操作时间」判定（LWW），
+     *   这样在 A 机取消收藏不会被 B 机的旧并集又并回来。
+     * - 没有 ts 的旧数据退化为并集，保证老备份不丢。
+     * - 每日抽背次数取较大值。
+     */
     function mergeMnemonic(localM, remoteM) {
       const loc = localM && typeof localM === 'object' ? localM : {};
-      const out = {
-        favs: Array.isArray(loc.favs) ? loc.favs.slice() : [],
-        mastered: Object.assign({}, loc.mastered || {}),
-        days: Object.assign({}, loc.days || {})
-      };
       const rem = remoteM || {};
       let changed = false;
 
-      /* 收藏：并集 */
-      const favSet = new Set(out.favs);
-      (Array.isArray(rem.favs) ? rem.favs : []).forEach(function (id) {
-        if (typeof id !== 'string' || favSet.has(id)) return;
-        out.favs.push(id); favSet.add(id); changed = true;
+      const locFav = new Set(Array.isArray(loc.favs) ? loc.favs : []);
+      const remFav = new Set(Array.isArray(rem.favs) ? rem.favs : []);
+      const locMas = Object.assign({}, loc.mastered || {});
+      const remMas = Object.assign({}, rem.mastered || {});
+      const locTs = loc.ts && typeof loc.ts === 'object' ? loc.ts : {};
+      const remTs = rem.ts && typeof rem.ts === 'object' ? rem.ts : {};
+
+      const out = { favs: [], mastered: {}, days: Object.assign({}, loc.days || {}), ts: {} };
+      const tsOf = function (id, f) {
+        const a = locTs[id] && Number(locTs[id][f]) || 0;
+        const b = remTs[id] && Number(remTs[id][f]) || 0;
+        return { loc: a, rem: b, max: Math.max(a, b) };
+      };
+      const putTs = function (id, f, v) {
+        const cur = out.ts[id] && typeof out.ts[id] === 'object' ? out.ts[id] : {};
+        cur[f] = v;
+        out.ts[id] = cur;
+      };
+
+      /* ---- 收藏 ---- */
+      const favIds = new Set();
+      locFav.forEach(function (id) { favIds.add(id); });
+      remFav.forEach(function (id) { favIds.add(id); });
+      favIds.forEach(function (id) {
+        const inLoc = locFav.has(id);
+        const inRem = remFav.has(id);
+        const t = tsOf(id, 'f');
+        let on;
+        if (!t.loc && !t.rem) on = inLoc || inRem;               /* 旧数据：并集 */
+        else if (t.loc === t.rem) on = inLoc || inRem;
+        else on = t.loc > t.rem ? inLoc : inRem;                  /* 谁更晚听谁的 */
+        if (on) out.favs.push(id);
+        if (on !== inLoc) changed = true;
+        if (t.max) putTs(id, 'f', t.max);
       });
 
-      /* 已掌握：并集，同一 id 取更早的掌握时间 */
-      const rm = rem.mastered && typeof rem.mastered === 'object' ? rem.mastered : {};
-      Object.keys(rm).forEach(function (id) {
-        const t = Number(rm[id]) || 0;
-        if (!out.mastered[id]) { out.mastered[id] = t; changed = true; }
-        else if (t && out.mastered[id] > t) { out.mastered[id] = t; changed = true; }
+      /* ---- 已掌握 ---- */
+      const masIds = new Set();
+      Object.keys(locMas).forEach(function (id) { masIds.add(id); });
+      Object.keys(remMas).forEach(function (id) { masIds.add(id); });
+      masIds.forEach(function (id) {
+        const inLoc = !!locMas[id];
+        const inRem = !!remMas[id];
+        const t = tsOf(id, 'm');
+        let on;
+        if (!t.loc && !t.rem) on = inLoc || inRem;
+        else if (t.loc === t.rem) on = inLoc || inRem;
+        else on = t.loc > t.rem ? inLoc : inRem;
+        if (on) {
+          /* 保留较早的掌握时间，统计更准 */
+          const a = Number(locMas[id]) || 0;
+          const b = Number(remMas[id]) || 0;
+          out.mastered[id] = (a && b) ? Math.min(a, b) : (a || b || Date.now());
+        }
+        if (on !== inLoc) changed = true;
+        if (t.max) putTs(id, 'm', t.max);
       });
 
-      /* 每日抽背次数：取较大值，避免两台设备同一天互相覆盖成小数字 */
+      /* ---- 每日抽背次数 ---- */
       const rd = rem.days && typeof rem.days === 'object' ? rem.days : {};
       Object.keys(rd).forEach(function (day) {
         const v = Number(rd[day]) || 0;
@@ -903,10 +960,20 @@
       out.history.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
       if (out.history.length > 60) out.history.length = 60;
 
-      const seenP = new Set(out.providers.map(function (x) { return x && x.id; }));
+      /* 服务商：同 id 时用远端补齐空的 Key / 模型池（换设备后 Key 也能自动带过来） */
+      const byId = new Map();
+      out.providers.forEach(function (x) { if (x && x.id) byId.set(x.id, x); });
       ((remoteE && remoteE.providers) || []).forEach(function (p) {
-        if (!p || !p.id || seenP.has(p.id) || delP[p.id]) return;
-        out.providers.push(p); seenP.add(p.id); changed = true;
+        if (!p || !p.id || delP[p.id]) return;
+        const mine = byId.get(p.id);
+        if (!mine) { out.providers.push(p); byId.set(p.id, p); changed = true; return; }
+        if (!mine.apiKey && p.apiKey) { mine.apiKey = p.apiKey; changed = true; }
+        if (!mine.baseUrl && p.baseUrl) { mine.baseUrl = p.baseUrl; changed = true; }
+        const ms = Array.isArray(mine.selected) ? mine.selected : [];
+        const rs = Array.isArray(p.selected) ? p.selected : [];
+        const add = rs.filter(function (m) { return m && ms.indexOf(m) < 0; });
+        if (add.length) { mine.selected = ms.concat(add); changed = true; }
+        if (!mine.model && p.model) { mine.model = p.model; changed = true; }
       });
 
       if (out.activeId && delP[out.activeId]) { out.activeId = out.providers[0] ? out.providers[0].id : ''; changed = true; }
@@ -1252,7 +1319,7 @@
         pageBadge(o.icon || 'sparkle', 'brand-mark--lg') +
         '<h1 class="page-head__title">' + escapeHtml(o.title || '') + '</h1>' +
       '</div>' +
-      (o.actions ? '<div class="page-head__actions">' + o.actions + '</div>' : '') +
+      '<div class="page-head__actions">' + SyncDot.html() + (o.actions || '') + '</div>' +
       (o.sub ? '<p class="page-head__sub' + (o.full ? ' page-head__sub--full' : '') + '">' + o.sub + '</p>' : '') +
     '</header>';
   }
@@ -1298,6 +1365,49 @@
     clear() { Store.remove(this.KEY); }
   };
 
+  /* ======================= 云同步状态灯 =======================
+     每页顶栏统一显示：未设置=灰 / 同步中=蓝 / 已同步=绿 / 未同步或失败=红 */
+  const SyncDot = (function () {
+    function state() {
+      if (!Cloud.ready()) return 'off';
+      const s = Cloud.status();
+      if (s === 'error') return 'error';
+      if (s === 'syncing') return 'syncing';
+      if (s === 'synced') return 'ok';
+      return 'idle';
+    }
+    const TEXT = {
+      off: '未设置云同步',
+      idle: '已绑定，尚未同步',
+      syncing: '正在同步…',
+      ok: '已同步',
+      error: '同步失败'
+    };
+    function html() {
+      const s = state();
+      const title = TEXT[s] || '';
+      return '<button class="sync-dot sync-dot--' + s + '" data-act="sync-dot" data-sync-dot="' + s +
+        '" type="button" title="' + escapeHtml(title) + '" aria-label="' + escapeHtml(title) + '">' +
+        icon('cloud', 'ico--sm') +
+        '<span class="sync-dot__led"></span>' +
+      '</button>';
+    }
+    /* 状态变化时只改现有节点，不整页重绘 */
+    function paint() {
+      const s = state();
+      const list = document.querySelectorAll('[data-sync-dot]');
+      for (let i = 0; i < list.length; i++) {
+        const el = list[i];
+        el.className = el.className.replace(/sync-dot--\w+/g, 'sync-dot--' + s);
+        el.setAttribute('data-sync-dot', s);
+        const t = TEXT[s] || '';
+        el.setAttribute('title', t);
+        el.setAttribute('aria-label', t);
+      }
+    }
+    return { html: html, paint: paint, state: state, text: function () { return TEXT[state()] || ''; } };
+  })();
+
   /* ======================= 版本 ======================= */
   const APP_VERSION = '3.0.0';
   const APP_BUILD = '2026-12-02';
@@ -1309,7 +1419,7 @@
     Toast, Sheet, confirmDialog,
     fmtMinutes, dateKey, fmtDateLabel, fmtTime, fmtDateTime, pad2, uid, debounce,
     ringSvg, download, pickFile, openUrl,
-    brandMark, pageHead, pageBadge, AutoBackup, androidBridge, isNative, isTouch, bindExternalLinks,
+    brandMark, pageHead, pageBadge, AutoBackup, androidBridge, isNative, isTouch, bindExternalLinks, SyncDot,
     APP_VERSION, APP_BUILD, CLOUD_DEFAULT, UPDATE_DEFAULT,
     Cloud, Update, Commands
   };

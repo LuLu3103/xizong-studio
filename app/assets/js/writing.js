@@ -20,7 +20,14 @@
 
   /* ======================= 数据层 ======================= */
   function blankProvider() {
-    return { id: 'none', name: '未选择服务商', baseUrl: '', apiKey: '', models: [], model: '', builtin: false };
+    return { id: 'none', name: '未选择服务商', baseUrl: '', apiKey: '', models: [], model: '', selected: [], builtin: false };
+  }
+
+  /** 服务商可选模型池：以 selected 为准，兼容只有 model 的旧数据 */
+  function selectedOf(p) {
+    if (!p) return [];
+    if (Array.isArray(p.selected) && p.selected.length) return p.selected.slice();
+    return p.model ? [p.model] : [];
   }
 
   function essayStore() {
@@ -34,6 +41,9 @@
     const d = raw;
     /* 允许用户删光服务商，不再自动补回 */
     if (!Array.isArray(d.providers)) d.providers = [];
+    d.providers.forEach((p) => {
+      if (!Array.isArray(p.selected)) p.selected = p.model ? [p.model] : [];
+    });
     if (d.providers.length && (!d.activeId || !d.providers.some((p) => p.id === d.activeId))) {
       d.activeId = d.providers[0].id;
     }
@@ -264,7 +274,8 @@
     error: '',
     sections: null,
     abort: null,
-    viewing: null     // 历史条目
+    viewing: null,    // 历史条目
+    pickModel: ''     // 本次批改用哪个模型（空 = 服务商默认）
   };
 
   function render() {
@@ -280,7 +291,7 @@
         actions:
           '<button class="icon-btn" data-act="essay-history" title="历史记录" aria-label="历史记录">' + icon('clock') + '</button>' +
           '<button class="icon-btn" data-act="essay-settings" title="设置" aria-label="设置">' + icon('settings') + '</button>',
-        sub: escapeHtml(p ? p.name : '未配置') + ' · ' + escapeHtml((p && p.model) || '未选模型'),
+        sub: escapeHtml(p ? p.name : '未配置') + ' · ' + escapeHtml(state.pickModel || (p && p.model) || '未选模型'),
         full: true
       }) +
 
@@ -301,8 +312,10 @@
   function composeHtml(draft) {
     const d = essayStore();
     const p = activeProvider();
-    const ready = p && p.apiKey && p.model;
+    const pool = selectedOf(p);
+    const ready = p && p.apiKey && (pool.length || p.model);
     const hasDraft = !!(draft.essay || draft.question || (draft.images || []).length || (draft.questionImages || []).length);
+    const usedModel = state.pickModel || p.model || pool[0] || '';
     return '' +
       '<section class="card card--pad">' +
         '<div class="card__head">' +
@@ -316,6 +329,16 @@
           ? '<div class="hint-box mb-2">' + icon('alert', 'ico--sm') +
               '<span>还没有配置 API Key 或模型，先到「设置」里完成配置。</span></div>' +
             '<button class="btn btn--block btn--primary" data-act="essay-settings">' + icon('key', 'ico--sm') + '前往设置</button>'
+          : '') +
+        (pool.length
+          ? '<div class="essay-model-row">' +
+              '<span class="essay-model-row__label">' + icon('sparkle', 'ico--sm') + '批改模型</span>' +
+              '<div class="essay-model-chips">' + pool.map((m) =>
+                '<button class="chip' + (m === usedModel ? ' is-active' : '') + '" data-pick-model="' + escapeHtml(m) + '" type="button">' +
+                  escapeHtml(m) + '</button>').join('') +
+                '<button class="chip chip--ghost" data-act="essay-settings" type="button">管理</button>' +
+              '</div>' +
+            '</div>'
           : '') +
         '<label class="field mt-2"><span class="field__label">题目（可选）</span>' +
           '<textarea class="textarea" id="essayQuestion" rows="3" placeholder="粘贴作文题目，或写「2023 英语一 大作文」">' + escapeHtml(draft.question || '') + '</textarea>' +
@@ -506,7 +529,8 @@
     const d = essayStore();
     const p = activeProvider();
     if (!p || !p.apiKey) { Toast.show('请先在设置里配置 API Key', 'bad'); return; }
-    if (!p.model) { Toast.show('请先选择模型', 'bad'); return; }
+    const model = state.pickModel || p.model || selectedOf(p)[0] || '';
+    if (!model) { Toast.show('请先选择模型', 'bad'); return; }
 
     const essay = String(($('#essayBody') || {}).value || '').trim();
     const question = String(($('#essayQuestion') || {}).value || '').trim();
@@ -538,7 +562,7 @@
 
     try {
       const text = await chatCompletion({
-        baseUrl: p.baseUrl, apiKey: p.apiKey, model: p.model,
+        baseUrl: p.baseUrl, apiKey: p.apiKey, model: model,
         messages: messages,
         temperature: 0.6,
         signal: state.abort.signal,
@@ -579,6 +603,34 @@
   }
 
   /* ======================= 设置面板 ======================= */
+  /** 渲染「已选模型」标签：点标签设为默认，点 × 移除 */
+  function paintCfgModels(panel, prov) {
+    const box = $('#cfgModels', panel);
+    if (!box || !prov) return;
+    const list = selectedOf(prov);
+    const def = prov.model || list[0] || '';
+    if (!list.length) {
+      box.innerHTML = '<span class="model-chosen__empty">还没有添加模型</span>';
+      return;
+    }
+    box.innerHTML = list.map((m) =>
+      '<span class="model-tag' + (m === def ? ' is-default' : '') + '" data-set-def="' + escapeHtml(m) + '">' +
+        '<span class="model-tag__name">' + escapeHtml(m) + '</span>' +
+        (m === def ? '<span class="model-tag__flag">默认</span>' : '') +
+        '<button class="model-tag__x" data-rm-model="' + escapeHtml(m) + '" type="button" aria-label="移除">×</button>' +
+      '</span>').join('');
+  }
+
+  function addModelsTo(prov, names) {
+    const list = selectedOf(prov);
+    names.forEach((n) => {
+      const v = String(n || '').trim();
+      if (v && list.indexOf(v) < 0) list.push(v);
+    });
+    prov.selected = list;
+    if (!prov.model || list.indexOf(prov.model) < 0) prov.model = list[0] || '';
+  }
+
   function settingsSheet(app) {
     const d = essayStore();
     const p = activeProvider();
@@ -616,13 +668,18 @@
             '<input class="input" id="cfgBase" type="url" value="' + escapeHtml(p.baseUrl) + '"></label>' +
           '<label class="field mt-2"><span class="field__label">API Key</span>' +
             '<input class="input" id="cfgKey" type="password" value="' + escapeHtml(p.apiKey) + '" placeholder="sk-…" autocomplete="off"></label>' +
-          '<label class="field mt-2"><span class="field__label">模型</span>' +
-            '<input class="input" id="cfgModel" value="' + escapeHtml(p.model) + '" placeholder="如 deepseek-chat"></label>' +
+          '<label class="field mt-2"><span class="field__label">模型（可多选，点选设为默认）</span>' +
+            '<div class="model-chosen" id="cfgModels"></div>' +
+            '<div class="model-add-row mt-2">' +
+              '<input class="input" id="cfgModelAdd" placeholder="输入模型名后回车添加，如 deepseek-chat" autocomplete="off">' +
+              '<button class="btn btn--sm" data-act="add-model" type="button">' + icon('plus', 'ico--sm') + '添加</button>' +
+            '</div>' +
+          '</label>' +
           '<div class="row-flex mt-2" style="gap:8px">' +
             '<button class="btn btn--sm btn--block" data-act="fetch-models">' + icon('refresh', 'ico--sm') + '获取模型</button>' +
             '<button class="btn btn--sm btn--block" data-act="test-api">' + icon('zap', 'ico--sm') + '测试连接</button>' +
           '</div>' +
-          '<p class="field__hint mt-2">点「获取模型」会弹出可搜索的模型列表，几百个也能快速定位。</p>'
+          '<p class="field__hint mt-2">可以勾多个模型，批改时在作文页随时切换；第一个为默认模型。点「获取模型」会弹出可搜索的列表，勾选后批量加入。</p>'
         : '') +
       '<div class="divider"></div>' +
       '<label class="field"><span class="field__label">批改提示词（可自定义）</span>' +
@@ -636,6 +693,26 @@
       '</div>',
       {
         onMount(panel) {
+          /* 初始渲染模型标签 + 回车快速添加 */
+          const curProv = d.providers.find((x) => x.id === d.activeId);
+          paintCfgModels(panel, curProv);
+          const addInput = $('#cfgModelAdd', panel);
+          if (addInput) {
+            addInput.addEventListener('keydown', (e) => {
+              if (e.key !== 'Enter') return;
+              e.preventDefault();
+              const v = String(addInput.value || '').trim();
+              if (!v) return;
+              const cur = d.providers.find((x) => x.id === d.activeId);
+              if (!cur) return;
+              addModelsTo(cur, [v]);
+              saveEssayStore(d);
+              addInput.value = '';
+              paintCfgModels(panel, cur);
+              Toast.show('已加入模型：' + v, 'ok');
+            });
+          }
+
           panel.addEventListener('click', async (e) => {
             /* 删除服务商 */
             const delBtn = e.target.closest('[data-del-prov]');
@@ -700,10 +777,38 @@
               return;
             }
 
+            /* 模型标签：点设为默认 / 点 × 移除 */
+            const setDef = e.target.closest('[data-set-def]');
+            if (setDef) {
+              const cur = d.providers.find((x) => x.id === d.activeId);
+              if (cur) {
+                cur.model = setDef.dataset.setDef;
+                saveEssayStore(d);
+                paintCfgModels(panel, cur);
+              }
+              return;
+            }
+            const rmModel = e.target.closest('[data-rm-model]');
+            if (rmModel) {
+              const cur = d.providers.find((x) => x.id === d.activeId);
+              if (cur) {
+                const m = rmModel.dataset.rmModel;
+                cur.selected = selectedOf(cur).filter((x) => x !== m);
+                if (cur.model === m) cur.model = cur.selected[0] || '';
+                saveEssayStore(d);
+                paintCfgModels(panel, cur);
+              }
+              return;
+            }
+
             const modelChip = e.target.closest('[data-model]');
             if (modelChip) {
-              $('#cfgModel', panel).value = modelChip.dataset.model;
-              $$('[data-model]', panel).forEach((c) => c.classList.toggle('is-active', c === modelChip));
+              const cur = d.providers.find((x) => x.id === d.activeId);
+              if (cur) {
+                addModelsTo(cur, [modelChip.dataset.model]);
+                saveEssayStore(d);
+                paintCfgModels(panel, cur);
+              }
               return;
             }
 
@@ -738,6 +843,20 @@
               return;
             }
 
+            if (a === 'add-model') {
+              const inp = $('#cfgModelAdd', panel);
+              const v = String((inp && inp.value) || '').trim();
+              if (!v) { Toast.show('请输入模型名', 'bad'); return; }
+              const cur = d.providers.find((x) => x.id === d.activeId);
+              if (!cur) return;
+              addModelsTo(cur, [v]);
+              saveEssayStore(d);
+              if (inp) inp.value = '';
+              paintCfgModels(panel, cur);
+              Toast.show('已加入模型：' + v, 'ok');
+              return;
+            }
+
             if (a === 'reset-prompt') {
               $('#cfgPrompt', panel).value = DEFAULT_PROMPT;
               Toast.show('已恢复默认提示词');
@@ -755,14 +874,15 @@
                 act.innerHTML = icon('refresh', 'ico--sm') + '获取模型';
                 /* 弹出可搜索的模型列表，适合几百个模型的中转站 */
                 modelPickerSheet(models, app, (picked) => {
-                  /* 写回设置面板的模型输入框（若面板仍在） */
-                  const inp = document.getElementById('cfgModel');
-                  if (inp) inp.value = picked;
-                  /* 同时写回存储，避免面板已关闭时丢失 */
+                  /* 加入可选模型池，写回存储 */
                   const store = essayStore();
                   const cur = store.providers.find((x) => x.id === store.activeId);
-                  if (cur) { cur.model = picked; saveEssayStore(store); }
-                  Toast.show('已选择模型：' + picked, 'ok');
+                  if (cur) {
+                    addModelsTo(cur, [picked]);
+                    saveEssayStore(store);
+                    paintCfgModels(panel, cur);
+                  }
+                  Toast.show('已加入模型：' + picked, 'ok');
                 });
                 Toast.show('获取到 ' + models.length + ' 个模型', 'ok');
               } catch (err) {
@@ -776,7 +896,9 @@
             if (a === 'test-api') {
               const baseUrl = $('#cfgBase', panel).value;
               const apiKey = $('#cfgKey', panel).value;
-              const model = $('#cfgModel', panel).value;
+              const curP = d.providers.find((x) => x.id === d.activeId);
+              const model = (curP && (curP.model || selectedOf(curP)[0])) || '';
+              if (!model) { Toast.show('请先添加至少一个模型', 'bad'); return; }
               act.disabled = true;
               act.innerHTML = icon('zap', 'ico--sm') + '测试中…';
               const t0 = Date.now();
@@ -805,16 +927,17 @@
     if (!p) return;
     const base = $('#cfgBase', panel);
     const key = $('#cfgKey', panel);
-    const model = $('#cfgModel', panel);
-    if (!base || !key || !model) return;
-    p.baseUrl = String(base.value || '').trim();
-    p.apiKey = String(key.value || '').trim();
-    p.model = String(model.value || '').trim();
+    if (base) p.baseUrl = String(base.value || '').trim();
+    if (key) p.apiKey = String(key.value || '').trim();
+    /* 模型池由标签维护，这里只保证默认模型有效 */
+    const list = selectedOf(p);
+    if (!p.model || list.indexOf(p.model) < 0) p.model = list[0] || '';
+    p.selected = list;
   }
 
   function freshBuiltins() {
     return BUILTIN_PROVIDERS.map((p) => ({
-      id: p.id, name: p.name, baseUrl: p.baseUrl, apiKey: '', models: [], model: '', builtin: true
+      id: p.id, name: p.name, baseUrl: p.baseUrl, apiKey: '', models: [], model: '', selected: [], builtin: true
     }));
   }
 
@@ -861,7 +984,7 @@
               const id = 'custom-' + XZ.uid();
               store.providers.push({
                 id: id, name: name, baseUrl: base, apiKey: key,
-                models: [], model: model, builtin: false
+                models: [], model: model, selected: model ? [model] : [], builtin: false
               });
               store.activeId = id;
               saveEssayStore(store);
@@ -1115,6 +1238,14 @@
       if (histBtn) {
         const h = essayStore().history.find((x) => x.id === histBtn.dataset.hist);
         if (h) { state.viewing = h; app.refresh(); }
+        return;
+      }
+
+      /* 切换本次批改用的模型 */
+      const modelPick = e.target.closest('[data-pick-model]');
+      if (modelPick) {
+        state.pickModel = modelPick.dataset.pickModel;
+        app.refresh();
         return;
       }
 

@@ -23,6 +23,8 @@
     const done = global.Board.grandDone();
     const pct = total ? Math.round((done / total) * 100) : 0;
     const mn = global.Mnemonic ? global.Mnemonic.stats() : { today: 0, streak: 0, mastered: 0, favs: 0, days: 0 };
+    const mnTotal = (global.Mnemonic && global.Mnemonic.total && global.Mnemonic.total()) || 0;
+    const mnTotalLabel = mnTotal ? mnTotal : 2189;
 
     /* 云同步轻提示：失败时才出现，可点重试 */
     const cloudOn = XZ.Cloud.ready();
@@ -48,17 +50,25 @@
       '</button>';
     }).join('');
 
-    /* 口诀题库卡片（取代原来的常用入口） */
+    /* 口诀抽背入口 + 外部题库入口（取代原来的常用入口） */
     const mnCard =
       '<button class="mn-entry" data-act="go-mnemonic">' +
         '<span class="mn-entry__icon">' + icon('mnemonic', 'ico--lg') + '</span>' +
         '<span class="mn-entry__main">' +
-          '<span class="mn-entry__name">口诀题库</span>' +
-          '<span class="mn-entry__desc">2189 条医学口诀 · 先回忆再看，抽背才有效</span>' +
+          '<span class="mn-entry__name">口诀抽背</span>' +
+          '<span class="mn-entry__desc">内置 ' + mnTotalLabel + ' 条医学口诀 · 先回忆再看</span>' +
         '</span>' +
         '<span class="mn-entry__stats">' +
           '<span class="mn-entry__num num">' + mn.today + '</span>' +
           '<span class="mn-entry__unit">今日</span>' +
+        '</span>' +
+        '<span class="mn-entry__go">' + icon('right', 'ico--sm') + '</span>' +
+      '</button>' +
+      '<button class="mn-entry mn-entry--ext" data-act="open-tiku">' +
+        '<span class="mn-entry__icon mn-entry__icon--alt">' + icon('book', 'ico--lg') + '</span>' +
+        '<span class="mn-entry__main">' +
+          '<span class="mn-entry__name">口诀/题库</span>' +
+          '<span class="mn-entry__desc">内科 306 题库 · 打开外部题库网站</span>' +
         '</span>' +
         '<span class="mn-entry__go">' + icon('right', 'ico--sm') + '</span>' +
       '</button>';
@@ -158,6 +168,7 @@
       }
       if (name === 'go-board') { app.go('board'); return; }
       if (name === 'go-mnemonic') { app.go('mnemonic'); return; }
+      if (name === 'open-tiku') { XZ.openUrl('https://rray1228.github.io/neike-306-tiku/'); return; }
       if (name === 'go-reader') { app.go('reader'); return; }
       if (name === 'go-writing') { app.go('writing'); return; }
       if (name === 'open-palette') { Palette.open(); return; }
@@ -390,7 +401,35 @@
     document.addEventListener('click', (e) => {
       if (e.target.closest('#sheet [data-close]')) XZ.Sheet.close();
       if (e.target.closest('#palette [data-close]')) Palette.close();
+
+      /* 顶栏云同步状态灯：点击跳设置页云同步区 / 手动同步 */
+      if (e.target.closest('[data-act="sync-dot"]')) {
+        const st = XZ.SyncDot.state();
+        if (st === 'off') {
+          app.go('settings');
+          setTimeout(() => {
+            const el = document.querySelector('[data-cloud-card]');
+            if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          }, 260);
+          return;
+        }
+        if (st === 'error') {
+          Toast.show('正在重试同步…');
+          XZ.Cloud.syncDown().then((r) => {
+            Toast.show(r && r.changed ? '已同步云端最新数据' : '同步完成', 'ok');
+            render();
+          }).catch((err) => { Toast.show(err.message || '同步失败', 'bad'); });
+          return;
+        }
+        XZ.Cloud.pushNow().then(() => {
+          Toast.show('已同步到云端', 'ok');
+        }).catch((err) => { Toast.show(err.message || '同步失败', 'bad'); });
+        return;
+      }
     });
+
+    /* 云同步状态变化：只更新灯，不重绘整页 */
+    XZ.Cloud.onStatus(() => { try { XZ.SyncDot.paint(); } catch (e) {} });
 
     /* 命令面板 */
     const palInput = $('#paletteInput');

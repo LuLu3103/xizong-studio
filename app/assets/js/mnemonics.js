@@ -77,17 +77,26 @@
     return loading;
   }
 
-  /* ======================= 本地数据 ======================= */
-  const EMPTY = { favs: [], mastered: {}, days: {} };
+  /* ======================= 本地数据 =======================
+     收藏与已掌握都带「最后一次操作时间」ts[id] = { f, m }，
+     这样云同步时取消收藏 / 取消已掌握不会被并集规则又并回来。 */
+  const EMPTY = { favs: [], mastered: {}, days: {}, ts: {} };
 
   function readLocal() {
     const d = Store.get(KEYS.mnemonic, null);
-    if (!d || typeof d !== 'object') return { favs: [], mastered: {}, days: {} };
+    if (!d || typeof d !== 'object') return { favs: [], mastered: {}, days: {}, ts: {} };
     return {
       favs: Array.isArray(d.favs) ? d.favs.filter(function (x) { return typeof x === 'string'; }) : [],
       mastered: d.mastered && typeof d.mastered === 'object' ? d.mastered : {},
-      days: d.days && typeof d.days === 'object' ? d.days : {}
+      days: d.days && typeof d.days === 'object' ? d.days : {},
+      ts: d.ts && typeof d.ts === 'object' ? d.ts : {}
     };
+  }
+
+  function stamp(d, id, field, at) {
+    const cur = d.ts[id] && typeof d.ts[id] === 'object' ? d.ts[id] : {};
+    cur[field] = at;
+    d.ts[id] = cur;
   }
 
   function writeLocal(d) {
@@ -101,17 +110,20 @@
   function toggleFav(id) {
     const d = readLocal();
     const i = d.favs.indexOf(id);
-    if (i >= 0) d.favs.splice(i, 1); else d.favs.push(id);
+    const on = i < 0;
+    if (on) d.favs.push(id); else d.favs.splice(i, 1);
+    stamp(d, id, 'f', Date.now());
     writeLocal(d);
-    return i < 0;
+    return on;
   }
 
   function toggleMastered(id) {
     const d = readLocal();
-    if (d.mastered[id]) delete d.mastered[id];
-    else d.mastered[id] = Date.now();
+    const on = !d.mastered[id];
+    if (on) d.mastered[id] = Date.now(); else delete d.mastered[id];
+    stamp(d, id, 'm', Date.now());
     writeLocal(d);
-    return !!d.mastered[id];
+    return on;
   }
 
   function bumpTodayDraw() {
@@ -146,7 +158,7 @@
 
   /* ======================= 视图状态 ======================= */
   const state = {
-    mode: 'random',      // random | order | fav
+    mode: 'random',      // random | order | fav | mastered
     subject: 'all',
     chapter: 'all',
     q: '',
@@ -241,6 +253,8 @@
           '<button class="segmented__btn' + (state.mode === 'order' ? ' is-active' : '') + '" data-mode="order" type="button">按顺序</button>' +
           '<button class="segmented__btn' + (state.mode === 'fav' ? ' is-active' : '') + '" data-mode="fav" type="button">收藏' +
             '<span class="mn-seg__count num">' + d.favs.length + '</span></button>' +
+          '<button class="segmented__btn' + (state.mode === 'mastered' ? ' is-active' : '') + '" data-mode="mastered" type="button">已掌握' +
+            '<span class="mn-seg__count num">' + Object.keys(d.mastered).length + '</span></button>' +
         '</div>' +
       '</section>' +
 
@@ -256,7 +270,7 @@
             icon('check', 'ico--sm') + '<span>跳过已掌握</span>' +
           '</button>' +
         '</div>' +
-        '<div class="mn-chapter-row" id="mnChapters"></div>' +
+        '<div class="mn-select" id="mnChapters"></div>' +
       '</section>' +
 
       /* 卡片区 */
@@ -291,20 +305,24 @@
   function chaptersHtml() {
     const seen = new Set();
     const chapters = [];
-    const favs = readLocal().favs;
+    const local = readLocal();
     for (let i = 0; i < DATA.length; i++) {
       const it = DATA[i];
-      if (state.mode === 'fav' && favs.indexOf(it.id) < 0) continue;
+      if (state.mode === 'fav' && local.favs.indexOf(it.id) < 0) continue;
+      if (state.mode === 'mastered' && !local.mastered[it.id]) continue;
       if (state.subject !== 'all' && it.subject !== state.subject) continue;
       if (it.chapter && !seen.has(it.chapter)) { seen.add(it.chapter); chapters.push(it.chapter); }
     }
     if (!chapters.length) return '';
-    let html = '<button class="mn-chap' + (state.chapter === 'all' ? ' is-on' : '') + '" data-chapter="all" type="button">全部章节</button>';
+
+    const cur = state.chapter === 'all' || chapters.indexOf(state.chapter) < 0 ? 'all' : state.chapter;
+    let html = '<select class="mn-select__el" id="mnChapterSel" aria-label="按章节筛选">' +
+      '<option value="all"' + (cur === 'all' ? ' selected' : '') + '>全部章节（' + chapters.length + ' 个）</option>';
     for (let i = 0; i < chapters.length; i++) {
       const c = chapters[i];
-      html += '<button class="mn-chap' + (state.chapter === c ? ' is-on' : '') + '" data-chapter="' + escapeHtml(c) + '" type="button">' +
-        escapeHtml(c) + '</button>';
+      html += '<option value="' + escapeHtml(c) + '"' + (cur === c ? ' selected' : '') + '>' + escapeHtml(c) + '</option>';
     }
+    html += '</select>';
     return html;
   }
 
@@ -322,6 +340,7 @@
     let prog = '';
     if (state.mode === 'order') prog = (index + 1) + ' / ' + pool.length;
     else if (state.mode === 'fav') prog = pool.length + ' 条收藏';
+    else if (state.mode === 'mastered') prog = pool.length + ' 条已掌握';
     else prog = '已抽 ' + drawn.size + ' / ' + pool.length;
 
     return '<section class="card card--pad mn-card">' +
@@ -359,7 +378,10 @@
 
       '<div class="mn-acts">' +
         '<button class="btn btn--sm' + (mastered ? ' btn--primary' : '') + '" data-act="mn-master" type="button">' +
-          icon('check', 'ico--sm') + (mastered ? '已掌握' : '标记已掌握') +
+          icon(mastered ? 'check' : 'plus', 'ico--sm') + (mastered ? '取消已掌握' : '标记已掌握') +
+        '</button>' +
+        '<button class="btn btn--sm' + (fav ? ' btn--fav-on' : ' btn--ghost') + '" data-act="mn-fav" type="button">' +
+          (fav ? '★ 取消收藏' : '☆ 收藏') +
         '</button>' +
         '<button class="btn btn--sm btn--ghost" data-act="mn-reveal-all" type="button">' +
           (revealedM && revealedE ? '收起' : '全部展开') +
@@ -404,7 +426,9 @@
 
     if (!pool.length) {
       if (state.mode === 'fav') {
-        stage.innerHTML = emptyHtml('bookmark', '收藏还是空的', '看到想记住的口诀，点右上角星标收进来', false);
+        stage.innerHTML = emptyHtml('bookmark', '收藏还是空的', '看到想记住的口诀，点「收藏」收进来', false);
+      } else if (state.mode === 'mastered') {
+        stage.innerHTML = emptyHtml('check', '已掌握库还是空的', '背下来的口诀点「标记已掌握」，就会进这里', false);
       } else if (state.q) {
         stage.innerHTML = emptyHtml('search', '没有匹配的口诀', '换个关键词，或者清掉筛选条件', false);
       } else {
@@ -427,29 +451,53 @@
   }
 
   /* ======================= 抽题逻辑 ======================= */
-  function refreshPool() {
-    if (!DATA) return;
+  function computePool() {
     const terms = termsOf(state.q);
-    const favs = readLocal().favs;
-    const mastered = readLocal().mastered;
+    const local = readLocal();
+    const favs = local.favs;
+    const mastered = local.mastered;
 
-    pool = DATA.filter(function (it) {
+    return DATA.filter(function (it) {
       if (state.mode === 'fav' && favs.indexOf(it.id) < 0) return false;
+      if (state.mode === 'mastered' && !mastered[it.id]) return false;
       if (state.subject !== 'all' && it.subject !== state.subject) return false;
       if (state.chapter !== 'all' && it.chapter !== state.chapter) return false;
-      if (state.skipMastered && mastered[it.id]) return false;
+      if (state.skipMastered && state.mode !== 'mastered' && mastered[it.id]) return false;
       if (!terms.length) return true;
       for (let i = 0; i < terms.length; i++) {
         if (it._text.indexOf(terms[i]) < 0) return false;
       }
       return true;
     });
+  }
 
+  function refreshPool() {
+    if (!DATA) return;
+    pool = computePool();
     drawn = new Set();
     index = 0;
     current = null;
     revealedM = false;
     revealedE = false;
+  }
+
+  /* 取消收藏 / 取消已掌握后：重算池子但保留当前卡片，方便反悔 */
+  function rebuildPoolKeep() {
+    if (!DATA) return;
+    const keepId = current ? current.id : null;
+    pool = computePool();
+    if (keepId) {
+      index = pool.findIndex(function (it) { return it.id === keepId; });
+      if (index < 0) index = 0;
+    }
+  }
+
+  function updateSegCounts() {
+    const local = readLocal();
+    const favBtn = $('.segmented__btn[data-mode="fav"] .mn-seg__count');
+    const masBtn = $('.segmented__btn[data-mode="mastered"] .mn-seg__count');
+    if (favBtn) favBtn.textContent = local.favs.length;
+    if (masBtn) masBtn.textContent = Object.keys(local.mastered).length;
   }
 
   function draw(step) {
@@ -525,13 +573,12 @@
         return;
       }
 
-      /* 章节 */
-      const chapBtn = e.target.closest('[data-chapter]');
-      if (chapBtn) {
-        const c = chapBtn.dataset.chapter;
+      /* 章节（下拉） */
+      const chapSel = e.target.closest('#mnChapterSel');
+      if (chapSel) {
+        const c = chapSel.value || 'all';
         if (c === state.chapter) return;
         state.chapter = c;
-        $$('#mnChapters .mn-chap', root).forEach(function (b) { b.classList.toggle('is-on', b.dataset.chapter === c); });
         refreshPool();
         if (pool.length) draw(1); else paint();
         return;
@@ -564,18 +611,32 @@
         if (!current) return;
         const on = toggleFav(current.id);
         Toast.show(on ? '已收藏' : '已取消收藏', 'ok');
-        paint();
-        /* 收藏模式下取消收藏，需要从池子里移除 */
-        if (state.mode === 'fav') { refreshPool(); if (pool.length) draw(1); else paint(); }
+        updateSegCounts();
+        if (state.mode === 'fav') {
+          /* 收藏库里取消收藏：换下一条 */
+          refreshPool();
+          if (pool.length) draw(1); else paint();
+        } else {
+          rebuildPoolKeep();
+          paint();
+        }
         return;
       }
 
       if (name === 'mn-master') {
         if (!current) return;
         const on = toggleMastered(current.id);
-        Toast.show(on ? '已标记掌握' : '已取消标记', 'ok');
-        if (state.skipMastered && on) { draw(1); return; }
-        paint();
+        Toast.show(on ? '已标记掌握' : '已取消已掌握', 'ok');
+        updateSegCounts();
+        if (state.mode === 'mastered') {
+          refreshPool();
+          if (pool.length) draw(1); else paint();
+        } else if (state.skipMastered && on) {
+          draw(1);
+        } else {
+          rebuildPoolKeep();
+          paint();
+        }
         return;
       }
 
@@ -647,9 +708,7 @@
     const html = chaptersHtml();
     box.innerHTML = html;
     box.hidden = !html;
-  }
-
-  /* ======================= 统计 / 说明 面板 ======================= */
+  }  /* ======================= 统计 / 说明 面板 ======================= */
   function statsSheet() {
     if (!DATA) return;
     const st = stats();
@@ -701,13 +760,13 @@
       '<h3 class="sheet__title">口诀怎么用</h3>' +
       '<div class="doc">' +
         '<h4>抽背</h4>' +
-        '<p>「随机抽」从当前筛选范围里随机取一条，抽过的不重复，抽完一轮可以重置。「按顺序」按科目 → 章节 → 编号依次过，适合系统过一遍。「收藏」只看你星标过的。</p>' +
+        '<p>「随机抽」从当前筛选范围里随机取一条，抽过的不重复，抽完一轮可以重置。「按顺序」按科目 → 章节 → 编号依次过，适合系统过一遍。「收藏」和「已掌握」是两个自己的库，只列你标过的。</p>' +
         '<h4>先回忆，再揭示</h4>' +
         '<p>卡片上的口诀和解释默认盖住，先自己想，想不起来再点开对答案。这个「先回忆再看」的过程才是抽背真正起作用的地方。</p>' +
-        '<h4>标记已掌握</h4>' +
-        '<p>能完整复述出来的，点「标记已掌握」。打开「跳过已掌握」后，随机抽会绕过这些，让你把时间花在还没记住的上。</p>' +
+        '<h4>收藏与已掌握</h4>' +
+        '<p>点「收藏」进收藏库，点「标记已掌握」进已掌握库；两个都是开关，再点一次就能取消。打开「跳过已掌握」后，随机抽会绕过这些，让你把时间花在还没记住的上。</p>' +
         '<h4>筛选</h4>' +
-        '<p>上方可按科目、章节筛选，搜索框支持多关键词（空格分隔，全部命中才显示）。</p>' +
+        '<p>上方可按科目筛选，章节用下拉菜单选，搜不到目标时直接选「全部章节」。搜索框支持多关键词（空格分隔，全部命中才显示）。</p>' +
         '<h4>快捷键</h4>' +
         '<p><b>→</b> 下一个 · <b>R</b> 换一个 · <b>E</b> 口诀 · <b>Q</b> 解释 · <b>F</b> 收藏 · <b>M</b> 已掌握</p>' +
         '<h4>数据</h4>' +
