@@ -758,6 +758,8 @@
     mount: mount,
     stats: stats,
     loadData: loadData,
+    /* 题库条数（数据未加载时为 0），供统计与自测使用 */
+    total: function () { return DATA ? DATA.length : 0; },
     SUBJECT_LABEL: SUBJECT_LABEL
   };
 })(window);
