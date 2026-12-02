@@ -125,8 +125,8 @@
             '<div class="stat"><div class="stat__num num">' + global.Writing.essayStore().history.length + '</div><div class="stat__label">批改记录</div></div>' +
           '</div>' +
           '<div class="stat-row mt-2">' +
-            '<div class="stat"><div class="stat__num num">' + Object.keys(global.Wheel.getWheelData().days || {}).length + '</div><div class="stat__label">学习天数</div></div>' +
-            '<div class="stat"><div class="stat__num num">' + XZ.fmtMinutes(global.Wheel.statsFor(30).sum.study) + '</div><div class="stat__label">30 天学习</div></div>' +
+            '<div class="stat"><div class="stat__num num">' + global.Mnemonic.stats().mastered + '</div><div class="stat__label">已掌握口诀</div></div>' +
+            '<div class="stat"><div class="stat__num num">' + global.Mnemonic.stats().days + '</div><div class="stat__label">抽背天数</div></div>' +
           '</div>',
           { side: '<span class="badge badge--muted">' + global.Board.grandDone() + '/' + global.Board.grandTotal() + '</span>' }
         ) +
@@ -145,7 +145,7 @@
             '<button class="set-row set-row--btn" data-act="export-all">' +
               '<span class="set-row__icon">' + icon('download', 'ico--sm') + '</span>' +
               '<span class="set-row__main"><span class="set-row__title">导出全部数据</span>' +
-              '<span class="set-row__sub">进度 + 转盘 + 批改历史 + 设置（JSON）</span></span>' +
+              '<span class="set-row__sub">进度 + 口诀 + 批改历史 + 设置（JSON）</span></span>' +
               icon('right', 'ico--sm') +
             '</button>' +
             '<button class="set-row set-row--btn" data-act="import-all">' +
@@ -291,7 +291,7 @@
 
           '<div class="hint-box mt-2">' + icon('info', 'ico--sm') +
             '<span>服务器已内置，无需配置。同步码请当作密码保管，知道它的人都能读写这份进度。' +
-            '进度、转盘、作文批改记录会自动同步。</span>' +
+            '进度看板、口诀抽背、作文批改记录会自动同步。</span>' +
           '</div>',
           { side: '<span class="badge ' + (cloudReady ? (cloudStatus === 'error' ? 'badge--warn' : 'badge--ok') : 'badge--muted') + '">' + statusText + '</span>' }
         ) +
@@ -299,7 +299,7 @@
         /* ---------- 关于 ---------- */
         foldCard('about', 'info', '关于',
           '<p class="text-sm text-muted" style="margin:0 0 10px">' +
-            '西综研习台 · 整合三个项目的全部功能：进度看板、学习转盘、讲义阅读、作文批改。' +
+            '西综研习台 · 进度看板、口诀抽背、讲义阅读、作文批改，一个 App 走完。' +
             '纯静态应用，数据默认只存本机，可选用内置云端做跨设备同步。' +
           '</p>' +
           '<div class="row-flex row-flex--between text-sm mb-2">' +
@@ -351,21 +351,21 @@
       '<h3 class="sheet__title">使用说明</h3>' +
       '<div class="doc">' +
         '<h4>今日</h4>' +
-        '<p>总进度环显示全部任务完成度；下面是两套讲义的进度条，点一下直接跳到对应看板。常用入口只有两个：每日计划与口诀题库。</p>' +
+        '<p>总进度环显示全部任务完成度；下面是口诀抽背入口与两套讲义的进度条，点一下直接跳到对应页面。</p>' +
         '<h4>进度看板</h4>' +
         '<p>按讲义 → 学科 → 章节分组。点圆圈勾掉一个任务；右上角可全部展开 / 收起，漏斗按钮筛选，图表按钮看统计。</p>' +
-        '<h4>学习转盘</h4>' +
-        '<p>点中间抽签决定这一轮学多久，抽到「学习」会同时给出一条讲义建议，点「新标签看讲义」直接跳到对应章节。倒计时结束前不能再抽。</p>' +
+        '<h4>口诀抽背</h4>' +
+        '<p>2189 条医学口诀，按科目和章节分组。随机抽、按顺序、只看收藏三种抽法；口诀和解释默认盖住，先自己回忆再点开对答案。能完整复述的点「标记已掌握」，打开「跳过已掌握」后就不再抽到它。</p>' +
         '<h4>讲义阅读</h4>' +
         '<p>讲义 PDF 从在线源加载，需要联网。点任意条目会在浏览器里打开对应页。</p>' +
         '<h4>作文批改</h4>' +
         '<p>先到「设置 → 作文服务商」填好接口地址、API Key 和模型。提交页可粘贴文字或上传图片；点「新作文」会把当前内容存成草稿并清空，方便连续批改。批改结果顶部有评分卡片。</p>' +
         '<h4>云同步</h4>' +
-        '<p>服务器已内置，你只需要一个同步码：点「生成」得到码，另一台设备填同样的码点「绑定并同步」，两边的进度、转盘、作文批改记录会自动合并。打开应用会自动同步一次，同步失败时今日页会弹出提示条，点一下即可重试。同步码相当于密码，别外传。</p>' +
+        '<p>服务器已内置，你只需要一个同步码：点「生成」得到码，另一台设备填同样的码点「绑定并同步」，两边的进度看板、口诀抽背、作文批改记录会自动合并。打开应用会自动同步一次，同步失败时今日页会弹出提示条，点一下即可重试。同步码相当于密码，别外传。</p>' +
         '<h4>横屏 / 平板</h4>' +
         '<p>把手机或平板横过来，界面会自动变成双栏并改用左侧竖排导航；也可以在「设置 → 偏好 → 宽屏 / 横屏布局」里选「开启」或「关闭」强制切换。</p>' +
         '<h4>数据存在哪</h4>' +
-        '<p>数据默认只保存在本机的应用存储里；开启云同步后，进度、转盘与作文批改记录会同步到内置云端（API Key 只留在本机，不会上传）。换机或重装前，建议在「设置 → 数据备份 → 导出全部数据」再存一份 JSON。</p>' +
+        '<p>数据默认只保存在本机的应用存储里；开启云同步后，进度看板、口诀抽背与作文批改记录会同步到内置云端（API Key 只留在本机，不会上传）。换机或重装前，建议在「设置 → 数据备份 → 导出全部数据」再存一份 JSON。</p>' +
       '</div>' +
       '<button class="btn btn--block btn--primary mt-3" data-act="doc-close">知道了</button>',
       { onMount(panel) {
@@ -566,6 +566,15 @@
 
   function changelogSheet() {
     const LOG = [
+      { v: '3.0.0', d: '2026-12-02', items: [
+        '学习转盘下线，换成「口诀抽背」：2189 条医学口诀全部内置，离线可用',
+        '口诀支持随机抽 / 按顺序 / 只看收藏，可按科目、章节筛选，支持多关键词搜索',
+        '口诀与解释分步揭示：先回忆再对答案，能复述的可标记「已掌握」并跳过',
+        '今日页去掉抽签与时长统计，改为今日抽背、已掌握、连续天数',
+        '今日页「常用入口」整块移除，换成一张口诀题库卡片',
+        '云同步范围调整为进度看板 + 口诀抽背 + 作文批改，三端一致',
+        '导出 / 导入的 JSON 同步包含口诀数据，换机不丢'
+      ] },
       { v: '2.2.0', d: '2026-11-29', items: [
         '「检查更新」正式接通：能查到新版本、看到更新说明，并一键下载安装',
         '下载走系统下载器，下载完点通知即可安装，不再跳浏览器绕一圈',
@@ -586,7 +595,7 @@
       ] },
       { v: '2.0.0', d: '2026-11-29', items: [
         '新增跨设备云同步：内置云端服务器，填一个同步码就能多台设备共享进度',
-        '云同步改为增量合并（进度取并集、转盘按天去重），不会互相覆盖',
+        '云同步改为增量合并（进度取并集、记录按天去重），不会互相覆盖',
         '打开应用自动同步云端最新进度，可单独关闭自动同步',
         '新增横屏 / 平板宽屏布局：横屏自动双栏 + 左侧竖排导航，可强制开关',
         '设置新增屏幕方向：跟随系统 / 锁定横屏 / 锁定竖屏'
@@ -612,7 +621,7 @@
       ] },
       { v: '1.0.0', d: '2026-11-29', items: [
         '首个可安装 APK 版本',
-        '整合进度看板、学习转盘、讲义阅读、作文批改',
+        '整合进度看板、讲义阅读、作文批改',
         '支持主题色 / 圆角 / 背景个性化',
         '支持统一单文件导入导出'
       ] }
@@ -746,7 +755,7 @@
     const total = global.Board.grandTotal();
     const done = global.Board.grandDone();
     const pct = total ? Math.round((done / total) * 100) : 0;
-    const st30 = global.Wheel.statsFor(30);
+    const mn = global.Mnemonic.stats();
     const hist = global.Writing.essayStore().history;
 
     const lines = [];
@@ -772,12 +781,12 @@
       });
     });
     lines.push('');
-    lines.push('## 学习时长（近 30 天）');
+    lines.push('## 口诀抽背');
     lines.push('');
-    lines.push('- 学习：' + XZ.fmtMinutes(st30.sum.study));
-    lines.push('- 休息：' + XZ.fmtMinutes(st30.sum.rest));
-    lines.push('- 抽签次数：' + st30.sum.draws + ' 次');
-    lines.push('- 完成项数：' + st30.sum.done + ' 项');
+    lines.push('- 已掌握：' + mn.mastered + ' 条');
+    lines.push('- 收藏：' + mn.favs + ' 条');
+    lines.push('- 累计抽背：' + mn.totalDraws + ' 条');
+    lines.push('- 连续天数：' + mn.streak + ' 天');
     lines.push('');
     if (hist.length) {
       lines.push('## 最近批改');
@@ -926,7 +935,7 @@
         act.disabled = true;
         try {
           await XZ.Cloud.pushNow();
-          Toast.show('已上传到云端（进度 · 转盘 · 作文）', 'ok');
+          Toast.show('已上传到云端（进度 · 口诀 · 作文）', 'ok');
         } catch (err) {
           Toast.show(err.message || '上传失败', 'bad');
         } finally { act.disabled = false; }
@@ -983,7 +992,7 @@
       if (name === 'clear-all') {
         const yes = await XZ.confirmDialog({
           title: '清空全部数据',
-          text: '将删除进度、转盘记录、批改历史和设置，无法恢复。建议先导出备份。',
+          text: '将删除进度、口诀记录、批改历史和设置，无法恢复。建议先导出备份。',
           okText: '确认清空', danger: true
         });
         if (!yes) return;
@@ -1006,7 +1015,7 @@
   function exportOneBundle() {
     XZ.Sheet.open(
       '<h3 class="sheet__title">导出备份</h3>' +
-      '<p class="sheet__text">一个 JSON 文件包含全部数据：进度、转盘、设置、批改与草稿，可在任意设备 / 换机时一键恢复。</p>' +
+      '<p class="sheet__text">一个 JSON 文件包含全部数据：进度、口诀、设置、批改与草稿，可在任意设备 / 换机时一键恢复。</p>' +
       '<label class="switch-row">' +
         '<input type="checkbox" id="expKeys">' +
         '<span class="switch"></span>' +

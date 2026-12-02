@@ -1,7 +1,7 @@
 /* 西综研习台 · Service Worker
    策略：应用外壳预缓存 + 静态资源 stale-while-revalidate
    注意：只接管同源请求，不缓存讲义 PDF（体积大且源可配置） */
-const VERSION = 'xz-studio-v13';
+const VERSION = 'xz-studio-v15';
 const SHELL = [
   './',
   './index.html',
@@ -9,9 +9,10 @@ const SHELL = [
   './assets/css/app.css',
   './assets/css/components.css',
   './assets/js/core.js',
+  './assets/js/mnemonics.js',
+  './assets/data/mnemonics.js',
   './assets/js/theme.js',
   './assets/js/board.js',
-  './assets/js/wheel.js',
   './assets/js/reader.js',
   './assets/js/writing.js',
   './assets/js/poster.js',

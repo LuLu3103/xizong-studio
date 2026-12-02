@@ -63,11 +63,7 @@
     const total = global.Board.grandTotal();
     const done = global.Board.grandDone();
     const pct = total ? Math.round((done / total) * 100) : 0;
-    const st30 = global.Wheel.statsFor(30);
-    const st7 = global.Wheel.statsFor(7);
-    const today = global.Wheel.getWheelData().days[XZ.dateKey()] || [];
-    const todaySum = global.Wheel.summarize([today]);
-    const streak = calcStreak();
+    const mn = global.Mnemonic.stats();
     const sets = Object.keys(global.Board.DATASETS).map((k) => {
       const ds = global.Board.DATASETS[k];
       const idx = global.Board.INDEXES[k];
@@ -82,26 +78,17 @@
     const hist = global.Writing.essayStore().history;
     return {
       total, done, pct,
-      study30: st30.sum.study,
-      study7: st7.sum.study,
-      todayStudy: todaySum.study,
-      streak, sets,
+      mnToday: mn.today,
+      mnMastered: mn.mastered,
+      mnTotal: mn.totalDraws,
+      streak: mn.streak, sets,
       essays: hist.length,
       lastEssay: hist[0] || null
     };
   }
 
   function calcStreak() {
-    const d = global.Wheel.getWheelData();
-    let n = 0;
-    for (let i = 0; i < 400; i++) {
-      const key = XZ.dateKey(new Date(Date.now() - i * 86400000));
-      const list = d.days[key] || [];
-      const has = list.some((r) => r.type === 'study' && (r.done || r.minutes > 0));
-      if (has) n++;
-      else if (i > 0) break;
-    }
-    return n;
+    return global.Mnemonic.stats().streak;
   }
 
   /* ======================= 绘制 ======================= */
@@ -192,12 +179,12 @@
     ctx.textAlign = 'left';
     ctx.fillStyle = t.text;
     ctx.font = '700 76px ' + FONT;
-    ctx.fillText('今日学习', 84, 300);
+    ctx.fillText('今日进度', 84, 300);
 
     ctx.fillStyle = t.sub;
     ctx.font = '400 28px ' + FONT;
-    const subLine = d.todayStudy > 0
-      ? '已专注 ' + XZ.fmtMinutes(d.todayStudy) + (d.streak > 0 ? ' · 连续 ' + d.streak + ' 天' : '')
+    const subLine = d.mnToday > 0
+      ? '今天抽背 ' + d.mnToday + ' 条' + (d.streak > 0 ? ' · 连续 ' + d.streak + ' 天' : '')
       : '保持节奏，日拱一卒';
     ctx.fillText(subLine, 84, 348);
 
@@ -233,7 +220,7 @@
       ctx.textAlign = 'left';
       const rows = [
         { k: '任务完成', v: d.done + ' / ' + d.total },
-        { k: '近 30 天', v: XZ.fmtMinutes(d.study30) },
+        { k: '已掌握口诀', v: d.mnMastered + ' 条' },
         { k: '连续打卡', v: d.streak + ' 天' }
       ];
       rows.forEach((row, i) => {
@@ -263,7 +250,7 @@
       ctx.fillText('已完成任务', 84, bodyTop + 344);
 
       const chips = [
-        '近 30 天 ' + XZ.fmtMinutes(d.study30),
+        '已掌握 ' + d.mnMastered + ' 条口诀',
         '连续 ' + d.streak + ' 天',
         d.essays + ' 篇批改'
       ];
@@ -325,7 +312,7 @@
     ctx.fillStyle = t.sub;
     ctx.font = '400 24px ' + FONT;
     ctx.textAlign = 'left';
-    ctx.fillText('进度看板 · 学习转盘 · 讲义阅读 · 作文批改', 84, H - 96);
+    ctx.fillText('进度看板 · 口诀抽背 · 讲义阅读 · 作文批改', 84, H - 96);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = t.accent;

@@ -41,6 +41,7 @@
     search:  '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/>',
     close:   '<path d="M18 6L6 18M6 6l12 12"/>',
     right:   '<path d="M9 5l7 7-7 7"/>',
+    left:    '<path d="M15 5l-7 7 7 7"/>',
     down:    '<path d="M5 9l7 7 7-7"/>',
     up:      '<path d="M19 15l-7-7-7 7"/>',
     check:   '<path d="M4.5 12.5l5 5L20 6.5"/>',
@@ -80,7 +81,8 @@
     trophy:  '<path d="M8 4.4h8v4.2a4 4 0 0 1-8 0z"/><path d="M8 5.6H5.4a2.6 2.6 0 0 0 2.6 2.6M16 5.6h2.6a2.6 2.6 0 0 1-2.6 2.6"/><path d="M12 12.6v3.6M9 20h6M10 16.2h4l.6 3.8H9.4z"/>',
     layers:  '<path d="M12 3.4l8.4 4.4-8.4 4.4L3.6 7.8z"/><path d="M4.6 12.2L12 16l7.4-3.8M4.6 16.4L12 20.2l7.4-3.8"/>',
     edit:    '<path d="M12 20h8"/><path d="M16.2 3.8a2.1 2.1 0 0 1 3 3L7.6 18.4l-4 1 1-4z"/>',
-    arrowUp: '<path d="M12 19.4V5M6 11l6-6 6 6"/>'
+    arrowUp: '<path d="M12 19.4V5M6 11l6-6 6 6"/>',
+    mnemonic:'<rect x="3.2" y="7.6" width="12.4" height="13.2" rx="2.6"/><path d="M6.6 4.4h11.4a2.4 2.4 0 0 1 2.4 2.4v10.8"/><path d="M6.4 12.4h6.2M6.4 16.2h4"/>'
   };
 
   /* 实心图标（用于 Tab 选中态，iOS 风格） */
@@ -93,6 +95,9 @@
     wheel:   '<circle cx="12" cy="12" r="8.9" fill="currentColor" stroke="none"/>' +
              '<path d="M12 3.1v8.9l6.2 6.2M12 12L5.8 18.2" stroke="#fff" stroke-width="1.7"/>' +
              '<circle cx="12" cy="12" r="1.6" fill="#fff" stroke="none"/>',
+    mnemonic:'<rect x="3.2" y="7.6" width="12.4" height="13.2" rx="2.6" fill="currentColor" stroke="none"/>' +
+             '<path d="M6.6 4.4h11.4a2.4 2.4 0 0 1 2.4 2.4v10.8" stroke="currentColor" stroke-width="1.9" fill="none"/>' +
+             '<path d="M6.4 12.4h6.2M6.4 16.2h4" stroke="#fff" stroke-width="1.9"/>',
     reader:  '<path d="M4 5.2A2.2 2.2 0 0 1 6.2 3H19v16.4H6.2A2.2 2.2 0 0 0 4 21.6z" fill="currentColor" stroke="none"/>' +
              '<path d="M8 7.4h7.2M8 11.4h5.4" stroke="#fff" stroke-width="1.9"/>',
     writing: '<path d="M16.2 3.2a2.6 2.6 0 0 1 3.7 3.7L8.6 18.2l-4.4 1.1 1.1-4.4z" fill="currentColor" stroke="none"/>' +
@@ -111,6 +116,7 @@
   const KEYS = {
     done: 'xz.done.v1',
     wheel: 'xz.wheel.v1',
+    mnemonic: 'xz.mnemonic.v1',
     settings: 'xz.settings.v1',
     essay: 'xz.essay.v1',
     draft: 'xz.draft.v1',
@@ -141,7 +147,7 @@
 
     /* ---------- 统一单文件备份（一个文件装全部数据） ---------- */
     BUNDLE_FORMAT: 'xizong-studio-bundle',
-    BUNDLE_VERSION: 2,
+    BUNDLE_VERSION: 3,
 
     dump() {
       const essay = Store.get(KEYS.essay, {});
@@ -153,7 +159,7 @@
         exportedAt: new Date().toISOString(),
         data: {
           done: Store.get(KEYS.done, {}),
-          wheel: Store.get(KEYS.wheel, { days: {} }),
+          mnemonic: Store.get(KEYS.mnemonic, { favs: [], mastered: {}, days: {} }),
           settings: Store.get(KEYS.settings, {}),
           essay: essay,
           draft: Store.get(KEYS.draft, {})
@@ -184,18 +190,18 @@
         return {
           version: data.version || 2,
           done: d.done || {},
-          wheel: d.wheel || { days: {} },
+          mnemonic: d.mnemonic || { favs: [], mastered: {}, days: {} },
           settings: d.settings || {},
           essay: d.essay || { history: [] },
           draft: d.draft || {}
         };
       }
       /* v1 扁平 */
-      if (data.app === 'xizong-studio' || data.done || data.wheel) {
+      if (data.app === 'xizong-studio' || data.done || data.mnemonic || data.wheel) {
         return {
           version: 1,
           done: data.done || {},
-          wheel: data.wheel || { days: {} },
+          mnemonic: data.mnemonic || { favs: [], mastered: {}, days: {} },
           settings: data.settings || {},
           essay: data.essay || { history: [] },
           draft: data.draft || {}
@@ -213,16 +219,22 @@
         Object.assign(done, data.done || {});
         Store.set(KEYS.done, done);
 
-        const wheel = Store.get(KEYS.wheel, { days: {} });
-        wheel.days = wheel.days || {};
-        const inDays = (data.wheel && data.wheel.days) || {};
-        Object.keys(inDays).forEach((d) => {
-          const mine = wheel.days[d] || [];
-          const seen = new Set(mine.map((x) => x.id));
-          inDays[d].forEach((x) => { if (!seen.has(x.id)) mine.push(x); });
-          wheel.days[d] = mine;
+        /* 口诀：收藏并集 / 已掌握并集 / 每日次数取大 */
+        const mn = Store.get(KEYS.mnemonic, { favs: [], mastered: {}, days: {} });
+        const inMn = data.mnemonic || {};
+        const favSet = new Set(mn.favs || []);
+        (inMn.favs || []).forEach((id) => { if (!favSet.has(id)) { mn.favs.push(id); favSet.add(id); } });
+        mn.mastered = mn.mastered || {};
+        Object.keys(inMn.mastered || {}).forEach((id) => {
+          const t = Number(inMn.mastered[id]) || 0;
+          if (!mn.mastered[id] || (t && mn.mastered[id] > t)) mn.mastered[id] = t;
         });
-        Store.set(KEYS.wheel, wheel);
+        mn.days = mn.days || {};
+        Object.keys(inMn.days || {}).forEach((d) => {
+          const v = Number(inMn.days[d]) || 0;
+          if (v > (Number(mn.days[d]) || 0)) mn.days[d] = v;
+        });
+        Store.set(KEYS.mnemonic, mn);
 
         const essay = Store.get(KEYS.essay, {});
         essay.history = essay.history || [];
@@ -244,7 +256,7 @@
         }
       } else {
         Store.set(KEYS.done, data.done || {});
-        Store.set(KEYS.wheel, data.wheel || { days: {} });
+        Store.set(KEYS.mnemonic, data.mnemonic || { favs: [], mastered: {}, days: {} });
         Store.set(KEYS.essay, data.essay || { history: [] });
         Store.set(KEYS.draft, data.draft || {});
         if (data.settings) {
@@ -274,12 +286,14 @@
     anonKey: 'sb_publishable_9LJP3eqhUJHIYODHD7oMpA_SbgO_0Ys'
   };
 
-  /* 内置更新源：与云同步同一个 Supabase 项目的公开存储桶，
-     目录下放 manifest.json + 安装包，界面不展示、不允许改。
-     manifest.json 的 url 可写相对文件名（如 "xizong-studio-2.2.0.apk"），
-     会自动按这里的目录补全，所以每次发版只需替换两个文件。 */
+  /* 内置更新源：随网页版一起放在 GitHub Pages 的 updates/ 目录下，
+     目录里放 manifest.json + 安装包，界面不展示、不允许改。
+     manifest.json 的 url 可写相对文件名（如 "xizong-studio-3.0.0.apk"），
+     会自动按这里的目录补全，所以每次发版只需替换两个文件。
+     第二个是历史备份源（Supabase 公开桶），主源取不到时自动回退。 */
   const UPDATE_DEFAULT = {
-    base: 'https://shivvpaaxryxfuzmpevv.supabase.co/storage/v1/object/public/updates/'
+    base: 'https://lulu3103.github.io/xizong-studio/updates/',
+    mirror: 'https://shivvpaaxryxfuzmpevv.supabase.co/storage/v1/object/public/updates/'
   };
 
   const DEFAULT_SETTINGS = {
@@ -616,13 +630,13 @@
   /* ======================= 云同步（Supabase · 端点写死 · 只需同步码） =======================
      设计要点：
        · 服务器地址与 key 只在这里，UI 里完全不出现，避免用户填错或被诱导改坏
-       · 三块数据分开存：board（进度）、wheel（转盘）、essay（作文历史 + 服务商）
+       · 三块数据分开存：board（进度看板）、mnemonic（口诀抽背）、essay（作文历史 + 服务商）
        · 推送前先拉一次做合并，避免多设备互相覆盖
        · 带超时与重试，弱网也能最终成功
      ==================================================================================== */
   const Cloud = (function () {
     const STATUS = { OFF: 'off', IDLE: 'idle', SYNCING: 'syncing', SYNCED: 'synced', ERROR: 'error' };
-    const KINDS = ['board', 'wheel', 'essay'];
+    const KINDS = ['board', 'mnemonic', 'essay'];
     const TIMEOUT = 15000;
     const MAX_RETRY = 3;
 
@@ -761,7 +775,14 @@
     function pack(kind, value, del) {
       const at = Date.now();
       if (kind === 'board') return { v: 4, at: at, done: value || [], del: del && del.board || {} };
-      if (kind === 'wheel') return { v: 4, at: at, wheel: value || { days: {} } };
+      if (kind === 'mnemonic') return {
+        v: 5, at: at,
+        m: {
+          favs: (value && Array.isArray(value.favs)) ? value.favs.slice(0, 4000) : [],
+          mastered: (value && value.mastered) || {},
+          days: (value && value.days) || {}
+        }
+      };
       return {
         v: 4, at: at, essay: sanitizeEssay(value),
         delH: del && del.essay || {}, delP: del && del.provider || {}
@@ -773,7 +794,18 @@
       /* 兼容 v1 / v2 / v3 旧数据 */
       if (Array.isArray(payload)) return kind === 'board' ? { done: payload, at: 0, del: {} } : null;
       if (kind === 'board') return { done: payload.done || [], at: payload.at || 0, del: payload.del || {} };
-      if (kind === 'wheel') return { wheel: payload.wheel || payload, at: payload.at || 0 };
+      if (kind === 'mnemonic') {
+        /* 兼容：早期把口诀数据存在 wheel 槽位的版本不做迁移，只认 m 字段 */
+        const m = payload.m || payload.mnemonic || {};
+        return {
+          mnemonic: {
+            favs: Array.isArray(m.favs) ? m.favs : [],
+            mastered: m.mastered && typeof m.mastered === 'object' ? m.mastered : {},
+            days: m.days && typeof m.days === 'object' ? m.days : {}
+          },
+          at: payload.at || 0
+        };
+      }
       return {
         essay: payload.essay || payload, at: payload.at || 0,
         delH: payload.delH || {}, delP: payload.delP || {}
@@ -807,21 +839,41 @@
       return { value: out, changed: changed, del: mine };
     }
 
-    function mergeWheel(localW, remoteW) {
-      const out = localW && localW.days ? localW : { days: {} };
-      out.days = out.days || {};
-      let added = 0;
-      const inDays = (remoteW && remoteW.days) || {};
-      Object.keys(inDays).forEach(function (day) {
-        const mine = out.days[day] || [];
-        const seen = new Set(mine.map(function (x) { return x && x.id; }));
-        (inDays[day] || []).forEach(function (r) {
-          if (!r || !r.id) return;
-          if (!seen.has(r.id)) { mine.push(r); seen.add(r.id); added++; }
-        });
-        out.days[day] = mine;
+    /** 口诀：收藏取并集，已掌握取并集（保留较早时间），每日抽背次数取较大值 */
+    function mergeMnemonic(localM, remoteM) {
+      const loc = localM && typeof localM === 'object' ? localM : {};
+      const out = {
+        favs: Array.isArray(loc.favs) ? loc.favs.slice() : [],
+        mastered: Object.assign({}, loc.mastered || {}),
+        days: Object.assign({}, loc.days || {})
+      };
+      const rem = remoteM || {};
+      let changed = false;
+
+      /* 收藏：并集 */
+      const favSet = new Set(out.favs);
+      (Array.isArray(rem.favs) ? rem.favs : []).forEach(function (id) {
+        if (typeof id !== 'string' || favSet.has(id)) return;
+        out.favs.push(id); favSet.add(id); changed = true;
       });
-      return { value: out, changed: added > 0 };
+
+      /* 已掌握：并集，同一 id 取更早的掌握时间 */
+      const rm = rem.mastered && typeof rem.mastered === 'object' ? rem.mastered : {};
+      Object.keys(rm).forEach(function (id) {
+        const t = Number(rm[id]) || 0;
+        if (!out.mastered[id]) { out.mastered[id] = t; changed = true; }
+        else if (t && out.mastered[id] > t) { out.mastered[id] = t; changed = true; }
+      });
+
+      /* 每日抽背次数：取较大值，避免两台设备同一天互相覆盖成小数字 */
+      const rd = rem.days && typeof rem.days === 'object' ? rem.days : {};
+      Object.keys(rd).forEach(function (day) {
+        const v = Number(rd[day]) || 0;
+        const mine = Number(out.days[day]) || 0;
+        if (v > mine) { out.days[day] = v; changed = true; }
+      });
+
+      return { value: out, changed: changed };
     }
 
     /** 作文：历史 / 服务商按 id 合并，带墓碑；最多保留 60 条 */
@@ -874,7 +926,7 @@
           const kind = KINDS[i];
           res[kind] = unpack(kind, await rpc('load_board', { p_code: keyOf(kind) }));
         }
-        res.empty = !res.board && !res.wheel && !res.essay;
+        res.empty = !res.board && !res.mnemonic && !res.essay;
         setStatus(STATUS.SYNCED);
         return res;
       } catch (e) {
@@ -896,9 +948,9 @@
         Store.set(DEL_KEY, Object.assign(del, { board: r.del }));
         if (r.changed) { Store.set(KEYS.done, r.value); changed = true; }
       }
-      if (data.wheel && data.wheel.wheel) {
-        const r = mergeWheel(Store.get(KEYS.wheel, { days: {} }), data.wheel.wheel);
-        if (r.changed) { Store.set(KEYS.wheel, r.value); changed = true; }
+      if (data.mnemonic && data.mnemonic.mnemonic) {
+        const r = mergeMnemonic(Store.get(KEYS.mnemonic, { favs: [], mastered: {}, days: {} }), data.mnemonic.mnemonic);
+        if (r.changed) { Store.set(KEYS.mnemonic, r.value); changed = true; }
       }
       if (data.essay && data.essay.essay) {
         const r = mergeEssay(Store.get(KEYS.essay, { history: [], providers: [] }), data.essay.essay,
@@ -931,12 +983,12 @@
             Store.set(KEYS.done, merged.value);
             Store.set(DEL_KEY, Object.assign(del, { board: merged.del }));
             payload = pack('board', Object.keys(merged.value), { board: merged.del });
-          } else if (kind === 'wheel') {
-            const local = Store.get(KEYS.wheel, { days: {} });
-            const remote = unpack('wheel', await rpc('load_board', { p_code: keyOf('wheel') }));
-            const merged = mergeWheel(local, remote && remote.wheel);
-            Store.set(KEYS.wheel, merged.value);
-            payload = pack('wheel', merged.value);
+          } else if (kind === 'mnemonic') {
+            const local = Store.get(KEYS.mnemonic, { favs: [], mastered: {}, days: {} });
+            const remote = unpack('mnemonic', await rpc('load_board', { p_code: keyOf('mnemonic') }));
+            const merged = mergeMnemonic(local, remote && remote.mnemonic);
+            Store.set(KEYS.mnemonic, merged.value);
+            payload = pack('mnemonic', merged.value);
           } else {
             const del = tombstones();
             const local = Store.get(KEYS.essay, { history: [], providers: [] });
@@ -1024,6 +1076,16 @@
       } catch (e) {}
       return UPDATE_DEFAULT.base + 'manifest.json';
     }
+    /* 候选更新源：自定义地址 > 内置主源 > 备用镜像 */
+    function sources() {
+      let custom = '';
+      try { custom = localStorage.getItem(SOURCE_KEY) || ''; } catch (e) {}
+      if (custom) return [custom];
+      return [
+        UPDATE_DEFAULT.base + 'manifest.json',
+        UPDATE_DEFAULT.mirror + 'manifest.json'
+      ];
+    }
     function setSource(url) {
       try {
         if (url) localStorage.setItem(SOURCE_KEY, String(url));
@@ -1053,12 +1115,28 @@
     }
 
     async function check() {
-      const url = source();
-      if (!url) {
+      const list = sources();
+      if (!list.length) {
         const m = { at: Date.now(), hasUpdate: false, latest: APP_VERSION, notes: '', url: '', noSource: true };
         saveMeta(m);
         return m;
       }
+      /* 依次尝试候选源，第一个拿到有效 manifest 的即为本次结果 */
+      let lastErr = null;
+      for (let k = 0; k < list.length; k++) {
+        const url = list[k];
+        try {
+          const m = await checkOne(url);
+          if (m) { saveMeta(m); return m; }
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      if (lastErr) throw lastErr;
+      throw new Error('连不上更新源，请检查网络');
+    }
+
+    async function checkOne(url) {
       let res;
       try {
         res = await fetch(url + (url.indexOf('?') >= 0 ? '&' : '?') + '_t=' + Date.now(), { cache: 'no-store' });
@@ -1066,12 +1144,8 @@
         throw new Error('连不上更新源，请检查网络');
       }
       if (!res.ok) {
-        /* 404 / 400 = 还没发布过版本，当作「已是最新」而不是报错 */
-        if (res.status === 404 || res.status === 400) {
-          const m = { at: Date.now(), latest: APP_VERSION, notes: '', url: '', size: 0, sha256: '', hasUpdate: false, noSource: false };
-          saveMeta(m);
-          return m;
-        }
+        /* 404 / 400 = 这个源还没发布过版本，换下一个源 */
+        if (res.status === 404 || res.status === 400) return null;
         throw new Error('更新源返回 ' + res.status);
       }
       let data;
@@ -1088,7 +1162,7 @@
           dl = UPDATE_DEFAULT.base + dl.replace(/^\.?\//, '');
         }
       }
-      const m = {
+      return {
         at: Date.now(),
         latest: latest,
         notes: String(data.notes || data.changelog || ''),
@@ -1098,8 +1172,6 @@
         hasUpdate: cmp(latest, APP_VERSION) > 0,
         noSource: false
       };
-      saveMeta(m);
-      return m;
     }
 
     return {
@@ -1224,8 +1296,8 @@
   };
 
   /* ======================= 版本 ======================= */
-  const APP_VERSION = '2.2.0';
-  const APP_BUILD = '2026-11-29';
+  const APP_VERSION = '3.0.0';
+  const APP_BUILD = '2026-12-02';
 
   /* ======================= 导出 ======================= */
   global.XZ = {

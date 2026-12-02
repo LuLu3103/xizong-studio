@@ -1110,3 +1110,55 @@ html[data-wide="on"] .sheet__panel { max-width: 680px; }
   .card { box-shadow: none; border: 1px solid #ddd; }
   body::before { display: none; }
 }
+
+/* ==========================================================================
+   口诀页宽屏布局：单列居中，卡片保持舒适阅读宽度
+   （默认 .view > .stack 在多列栅格里会被切成窄条，卡片被挤扁）
+   ========================================================================== */
+html[data-wide="on"] #app[data-route="mnemonic"] .view > .stack {
+  display: grid;
+  grid-template-columns: minmax(0, 820px);
+  justify-content: center;
+  gap: 14px;
+}
+@media (min-width: 820px) {
+  html[data-wide="auto"] #app[data-route="mnemonic"] .view > .stack {
+    display: grid;
+    grid-template-columns: minmax(0, 820px);
+    justify-content: center;
+    gap: 14px;
+  }
+}
+
+/* ==========================================================================
+   今日页桌面布局：3 列栅格 + 明确的跨列规则
+   （否则 hero/口诀/统计条 各自只占 1 列，右侧留大片空白）
+   ========================================================================== */
+@media (min-width: 1180px) and (hover: hover) and (pointer: fine) {
+  html[data-wide="auto"] #app[data-route="today"] .view > .stack,
+  html[data-wide="on"] #app[data-route="today"] .view > .stack {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+  /* 第一行：主进度卡占两列，口诀卡补第三列 */
+  html[data-wide="auto"] #app[data-route="today"] .hero,
+  html[data-wide="on"] #app[data-route="today"] .hero { grid-column: span 2; }
+
+  /* 第二行：讲义进度占两列，和口诀卡下方的留白互补 */
+  html[data-wide="auto"] #app[data-route="today"] .mn-lecture,
+  html[data-wide="on"] #app[data-route="today"] .mn-lecture { grid-column: span 2; }
+
+  /* 整行铺开的内容 */
+  html[data-wide="auto"] #app[data-route="today"] .quick-card,
+  html[data-wide="on"] #app[data-route="today"] .quick-card,
+  html[data-wide="auto"] #app[data-route="today"] .sync-bar,
+  html[data-wide="on"] #app[data-route="today"] .sync-bar { grid-column: 1 / -1; }
+
+  /* 讲义进度占两列时，两套讲义并排，不拉成一条细长条 */
+  html[data-wide="auto"] #app[data-route="today"] .mn-lecture > .stack,
+  html[data-wide="on"] #app[data-route="today"] .mn-lecture > .stack {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}

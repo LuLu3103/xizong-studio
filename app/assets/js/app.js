@@ -7,11 +7,11 @@
   const XZ = global.XZ;
   const { $, $$, icon, escapeHtml, Store, KEYS, Settings, Toast, brandMark, pageHead } = XZ;
 
-  const ROUTES = ['today', 'board', 'wheel', 'reader', 'writing', 'settings'];
+  const ROUTES = ['today', 'board', 'mnemonic', 'reader', 'writing', 'settings'];
   const TABS = [
     { id: 'today', label: '今日', icon: 'today' },
     { id: 'board', label: '看板', icon: 'board' },
-    { id: 'wheel', label: '转盘', icon: 'wheel' },
+    { id: 'mnemonic', label: '口诀', icon: 'mnemonic' },
     { id: 'reader', label: '讲义', icon: 'reader' },
     { id: 'writing', label: '作文', icon: 'writing' },
     { id: 'settings', label: '设置', icon: 'settings' }
@@ -22,14 +22,7 @@
     const total = global.Board.grandTotal();
     const done = global.Board.grandDone();
     const pct = total ? Math.round((done / total) * 100) : 0;
-    const st7 = global.Wheel.statsFor(7);
-    const today = global.Wheel.getWheelData().days[XZ.dateKey()] || [];
-    const todaySum = global.Wheel.summarize([today]);
-    const hist = global.Writing.essayStore().history;
-    const streak = global.Wheel.calcStreak();
-    const goalMin = Number((Settings.get('goal', {}) || {}).minutes || 120);
-    const goalPct = goalMin ? Math.min(100, Math.round((todaySum.study / goalMin) * 100)) : 0;
-    const goalDone = todaySum.study >= goalMin;
+    const mn = global.Mnemonic ? global.Mnemonic.stats() : { today: 0, streak: 0, mastered: 0, favs: 0, days: 0 };
 
     /* 云同步轻提示：失败时才出现，可点重试 */
     const cloudOn = XZ.Cloud.ready();
@@ -55,27 +48,20 @@
       '</button>';
     }).join('');
 
-    /* 今日任务 */
-    const todayTasks = today.length
-      ? '<div class="wrap-flex">' + today.slice(0, 6).map((r) =>
-          '<span class="badge ' + (r.done ? 'badge--ok' : (r.type === 'rest' ? 'badge--rest' : 'badge--muted')) + '">' +
-          (r.type === 'rest' ? '休息 ' : '学习 ') + r.minutes + '′' + (r.done ? ' ✓' : '') + '</span>').join('') + '</div>'
-      : '<div class="empty empty--sm"><div class="empty__icon">' + icon('wheel', 'ico--lg') + '</div>' +
-          '<div class="empty__title">今天还没抽签</div>' +
-          '<div class="empty__text">让转盘帮你决定这一轮学多久</div>' +
-          '<button class="btn btn--sm btn--primary mt-2" data-act="go-wheel">开始抽签</button></div>';
-
-    /* 第三方入口：只保留前两个（每日计划、口诀题库），其余不再延伸 */
-    const links = (Settings.get('links', []) || []).slice(0, 2);
-    const linkCards = links.map((l, i) =>
-      '<a class="link-card" href="' + escapeHtml(l.url) + '" data-ext-link="' + i + '" target="_blank" rel="noopener noreferrer">' +
-        '<span class="link-card__icon">' + icon(l.icon || 'link', 'ico--lg') + '</span>' +
-        '<span class="link-card__main">' +
-          '<span class="link-card__name">' + escapeHtml(l.name) + '</span>' +
-          '<span class="link-card__desc">' + escapeHtml(l.desc || '') + '</span>' +
+    /* 口诀题库卡片（取代原来的常用入口） */
+    const mnCard =
+      '<button class="mn-entry" data-act="go-mnemonic">' +
+        '<span class="mn-entry__icon">' + icon('mnemonic', 'ico--lg') + '</span>' +
+        '<span class="mn-entry__main">' +
+          '<span class="mn-entry__name">口诀题库</span>' +
+          '<span class="mn-entry__desc">2189 条医学口诀 · 先回忆再看，抽背才有效</span>' +
         '</span>' +
-        '<span class="link-card__go">' + icon('external', 'ico--sm') + '</span>' +
-      '</a>').join('');
+        '<span class="mn-entry__stats">' +
+          '<span class="mn-entry__num num">' + mn.today + '</span>' +
+          '<span class="mn-entry__unit">今日</span>' +
+        '</span>' +
+        '<span class="mn-entry__go">' + icon('right', 'ico--sm') + '</span>' +
+      '</button>';
 
     return '' +
       pageHead({
@@ -110,33 +96,22 @@
 
         cloudBar +
 
-        /* 今日目标 + 快捷统计 */
-        '<section class="card card--pad goal-card">' +
-          '<div class="goal-card__ring">' +
-            XZ.ringSvg(goalPct, 96, 9, { gradId: 'goalRing' }) +
-            '<div class="goal-card__center"><b class="num">' + goalPct + '</b><i>%</i></div>' +
+        /* 口诀抽背 */
+        '<section class="card card--pad">' +
+          '<div class="card__head">' +
+            '<h2 class="card__title">' + icon('mnemonic', 'ico--sm') + '口诀抽背</h2>' +
+            '<button class="btn btn--sm btn--ghost" data-act="go-mnemonic">去抽背 ' + icon('right', 'ico--sm') + '</button>' +
           '</div>' +
-          '<div class="goal-card__side">' +
-            '<div class="goal-card__title">今日目标' + (goalDone ? ' · 已达成' : '') + '</div>' +
-            '<div class="goal-card__num num">' + XZ.fmtMinutes(todaySum.study) +
-              '<span> / ' + XZ.fmtMinutes(goalMin) + '</span></div>' +
-            '<div class="goal-card__meta">' +
-              '<span class="goal-card__chip">' + icon('flame', 'ico--sm') + '连续 ' + streak + ' 天</span>' +
-              '<button class="btn btn--sm btn--ghost" data-act="go-wheel">' +
-                (today.length ? '再来一轮' : '去抽签') + icon('right', 'ico--sm') +
-              '</button>' +
-            '</div>' +
+          mnCard +
+          '<div class="mn-mini">' +
+            '<div class="mn-mini__item"><b class="num">' + mn.today + '</b><span>今日抽背</span></div>' +
+            '<div class="mn-mini__item"><b class="num">' + mn.mastered + '</b><span>已掌握</span></div>' +
+            '<div class="mn-mini__item"><b class="num">' + mn.streak + '</b><span>连续天数</span></div>' +
           '</div>' +
         '</section>' +
 
-        '<div class="stat-row">' +
-          '<div class="stat"><div class="stat__num num">' + XZ.fmtMinutes(st7.sum.study) + '</div><div class="stat__label">近 7 天</div></div>' +
-          '<div class="stat"><div class="stat__num num">' + st7.sum.draws + '</div><div class="stat__label">7 天抽签</div></div>' +
-          '<div class="stat"><div class="stat__num num">' + hist.length + '</div><div class="stat__label">批改次数</div></div>' +
-        '</div>' +
-
         /* 两套讲义进度 */
-        '<section class="card card--pad">' +
+        '<section class="card card--pad mn-lecture">' +
           '<div class="card__head">' +
             '<h2 class="card__title">' + icon('target', 'ico--sm') + '讲义进度</h2>' +
             '<button class="btn btn--sm btn--ghost" data-act="go-board">全部 ' + icon('right', 'ico--sm') + '</button>' +
@@ -144,30 +119,12 @@
           '<div class="stack stack--sm">' + setBars + '</div>' +
         '</section>' +
 
-        /* 第三方入口 */
-        '<section class="card card--pad">' +
-          '<div class="card__head">' +
-            '<h2 class="card__title">' + icon('link', 'ico--sm') + '常用入口</h2>' +
-            '<button class="btn btn--sm btn--ghost" data-act="edit-links">管理</button>' +
-          '</div>' +
-          '<div class="link-grid">' + linkCards + '</div>' +
-        '</section>' +
-
-        /* 今日任务 */
-        '<section class="card card--pad">' +
-          '<div class="card__head">' +
-            '<h2 class="card__title">' + icon('flame', 'ico--sm') + '今日任务</h2>' +
-            '<button class="btn btn--sm btn--ghost" data-act="go-wheel">去抽签 ' + icon('right', 'ico--sm') + '</button>' +
-          '</div>' +
-          todayTasks +
-        '</section>' +
-
         /* 功能入口 */
         '<section class="card card--pad quick-card">' +
           '<div class="card__head"><h2 class="card__title">' + icon('grid', 'ico--sm') + '快捷入口</h2></div>' +
           '<div class="quick-grid">' +
             '<button class="quick" data-act="go-board"><span class="quick__icon">' + icon('board', 'ico--lg') + '</span><span>进度看板</span></button>' +
-            '<button class="quick" data-act="go-wheel"><span class="quick__icon">' + icon('wheel', 'ico--lg') + '</span><span>学习转盘</span></button>' +
+            '<button class="quick" data-act="go-mnemonic"><span class="quick__icon">' + icon('mnemonic', 'ico--lg') + '</span><span>口诀抽背</span></button>' +
             '<button class="quick" data-act="go-reader"><span class="quick__icon">' + icon('reader', 'ico--lg') + '</span><span>讲义阅读</span></button>' +
             '<button class="quick" data-act="go-writing"><span class="quick__icon">' + icon('writing', 'ico--lg') + '</span><span>作文批改</span></button>' +
             '<button class="quick" data-act="open-stats"><span class="quick__icon">' + icon('chart', 'ico--lg') + '</span><span>学习统计</span></button>' +
@@ -180,16 +137,6 @@
 
   function mountToday(root, app) {
     root.addEventListener('click', (e) => {
-      /* 常用入口：按「设置 → 外链打开方式」决定用哪个浏览器 */
-      const ext = e.target.closest('[data-ext-link]');
-      if (ext) {
-        e.preventDefault();
-        const links = (Settings.get('links', []) || []).slice(0, 2);
-        const item = links[Number(ext.dataset.extLink)];
-        if (item && item.url) XZ.openUrl(item.url);
-        return;
-      }
-
       const subj = e.target.closest('[data-goto-subject]');
       if (subj) {
         global.Board.state.subjectId = subj.dataset.gotoSubject;
@@ -223,14 +170,13 @@
         return;
       }
       if (name === 'go-board') { app.go('board'); return; }
-      if (name === 'go-wheel') { app.go('wheel'); return; }
+      if (name === 'go-mnemonic') { app.go('mnemonic'); return; }
       if (name === 'go-reader') { app.go('reader'); return; }
       if (name === 'go-writing') { app.go('writing'); return; }
       if (name === 'open-palette') { Palette.open(); return; }
       if (name === 'open-theme') { global.XZ.Theme.sheet(app); return; }
       if (name === 'open-stats') { global.Board.statsSheet(); return; }
       if (name === 'share-poster') { global.Poster.open(); return; }
-      if (name === 'edit-links') { LinksSheet.open(app); return; }
       if (name === 'open-export') {
         global.SettingsView.exportBundle();
         return;
@@ -238,11 +184,12 @@
     });
   }
 
+
   /* ======================= 路由 ======================= */
   const VIEWS = {
     today: { render: renderToday, mount: mountToday },
     board: { render: () => global.Board.render(), mount: (r, a) => global.Board.mount(r, a) },
-    wheel: { render: () => global.Wheel.render(), mount: (r, a) => global.Wheel.mount(r, a) },
+    mnemonic: { render: () => global.Mnemonic.render(), mount: (r, a) => global.Mnemonic.mount(r, a) },
     reader: { render: () => global.Reader.render(), mount: (r, a) => global.Reader.mount(r, a) },
     writing: { render: () => global.Writing.render(), mount: (r, a) => global.Writing.mount(r, a) },
     settings: { render: () => global.SettingsView.render(), mount: (r, a) => global.SettingsView.mount(r, a) }

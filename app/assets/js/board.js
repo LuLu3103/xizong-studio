@@ -212,7 +212,7 @@
       return '<div class="card"><div class="empty">' +
         '<div class="empty__icon">' + icon(q ? 'search' : 'check', 'ico--lg') + '</div>' +
         '<div class="empty__title">' + (q ? '没有匹配的任务' : '这个学科已经全部完成') + '</div>' +
-        '<div class="empty__text">' + (q ? '换个关键词试试' : '去学习转盘抽个时长吧') + '</div>' +
+        '<div class="empty__text">' + (q ? '换个关键词试试' : '这个学科的任务都勾完啦') + '</div>' +
         '</div></div>';
     }
 
