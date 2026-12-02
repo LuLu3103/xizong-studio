@@ -306,8 +306,6 @@
     board: { hideDone: false, lastSet: 'xizong', lastSubject: 'physiology', lastLecture: 'xizong' },
     essay: { activeProviderId: 'deepseek' },
     ui: { lastRoute: 'today', wide: 'auto' },
-    /* 每日学习目标（分钟），今日页显示完成度 */
-    goal: { minutes: 120 },
     links: DEFAULT_LINKS,
     theme: 'ocean',
     /* 自动备份：每次启动覆盖上一次，只保留一份 */
@@ -1132,8 +1130,13 @@
           lastErr = e;
         }
       }
-      if (lastErr) throw lastErr;
-      throw new Error('连不上更新源，请检查网络');
+      /* 所有源都 404 / 400 = 还没发布过版本，当作「已是最新」而不是报错 */
+      if (!lastErr) {
+        const m = { at: Date.now(), latest: APP_VERSION, notes: '', url: '', size: 0, sha256: '', hasUpdate: false, noSource: false };
+        saveMeta(m);
+        return m;
+      }
+      throw lastErr;
     }
 
     async function checkOne(url) {

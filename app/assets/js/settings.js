@@ -94,7 +94,6 @@
       ? (upMeta.hasUpdate ? ('发现新版本 v' + upMeta.latest + '，点击更新') : ('已是最新版本 · ' + XZ.fmtDateTime(upMeta.at)))
       : '';
     const wideMode = (s.ui && s.ui.wide) || 'auto';
-    const goalMin = Number((s.goal || {}).minutes || 120);
     const wideLabel = { auto: '自动', on: '开启', off: '关闭' }[wideMode] || '自动';
     const orient = currentOrientation();
     const hasNativeBridge = (() => {
@@ -186,13 +185,6 @@
               '<div class="set-row__sub">只显示待完成的任务</div>' +
             '</div>' +
             '<button class="switch' + (s.board && s.board.hideDone ? ' is-on' : '') + '" data-act="toggle-hide" role="switch" aria-checked="' + !!(s.board && s.board.hideDone) + '"></button>' +
-          '</div>' +
-          '<div class="set-row">' +
-            '<div class="set-row__main">' +
-              '<div class="set-row__title">每日学习目标</div>' +
-              '<div class="set-row__sub">今日页按这个时长算完成度</div>' +
-            '</div>' +
-            '<button class="btn btn--sm" data-act="edit-goal">' + XZ.fmtMinutes(goalMin) + '</button>' +
           '</div>' +
           '<div class="set-row">' +
             '<div class="set-row__main">' +
@@ -381,45 +373,6 @@
        · 有更新源时读 manifest.json（{ version, notes, url, apk }）
        · 没有配置时给出「已是最新」并说明后续会开放
      ======================================================== */
-  /* ======================= 每日目标 ======================= */
-  function goalSheet(app) {
-    const cur = Number((Settings.get('goal', {}) || {}).minutes || 120);
-    const opts = [60, 90, 120, 150, 180, 240];
-    XZ.Sheet.open(
-      '<h3 class="sheet__title">每日学习目标</h3>' +
-      '<p class="sheet__text">今日页会按这个时长计算完成度，超出也算 100%。</p>' +
-      '<div class="wrap-flex">' + opts.map((m) =>
-        '<button class="chip' + (m === cur ? ' is-active' : '') + '" data-goal="' + m + '">' + XZ.fmtMinutes(m) + '</button>'
-      ).join('') + '</div>' +
-      '<label class="field mt-3"><span class="field__label">自定义（分钟）</span>' +
-        '<input class="input" id="goalInput" type="number" min="10" max="900" step="5" value="' + cur + '"></label>' +
-      '<div class="row-flex mt-3" style="gap:10px">' +
-        '<button class="btn btn--block" data-act="goal-cancel">取消</button>' +
-        '<button class="btn btn--block btn--primary" data-act="goal-save">保存</button>' +
-      '</div>',
-      {
-        onMount(panel) {
-          const input = $('#goalInput', panel);
-          const save = (m) => {
-            const v = Math.max(10, Math.min(900, Math.round(Number(m) || 120)));
-            Settings.patch({ goal: { minutes: v } });
-            XZ.Sheet.close();
-            Toast.show('每日目标已设为 ' + XZ.fmtMinutes(v), 'ok');
-            app.refresh();
-          };
-          panel.addEventListener('click', (e) => {
-            const g = e.target.closest('[data-goal]');
-            if (g) { save(g.dataset.goal); return; }
-            const b = e.target.closest('[data-act]');
-            if (!b) return;
-            if (b.dataset.act === 'goal-cancel') { XZ.Sheet.close(); return; }
-            if (b.dataset.act === 'goal-save') { save(input ? input.value : cur); }
-          });
-        }
-      }
-    );
-  }
-
   let upAutoDone = false;
 
   function fmtSize(n) {
@@ -828,11 +781,6 @@
         else if (native) Toast.show(mode === 'landscape' ? '已锁定横屏' : '已锁定竖屏', 'ok');
         else Toast.show('浏览器里无法锁定方向，装 APK 后生效', 'bad');
         app.refresh();
-        return;
-      }
-
-      if (name === 'edit-goal') {
-        goalSheet(app);
         return;
       }
 

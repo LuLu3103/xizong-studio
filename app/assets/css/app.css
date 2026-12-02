@@ -1004,12 +1004,6 @@ html[data-wide="on"] .sheet__panel { max-width: 680px; }
   html[data-wide="on"] #app[data-route="today"] .hero__center b { font-size: 38px; }
   html[data-wide="auto"] #app[data-route="today"] .hero__big,
   html[data-wide="on"] #app[data-route="today"] .hero__big { font-size: 30px; }
-  html[data-wide="auto"] #app[data-route="today"] .goal-card,
-  html[data-wide="on"] #app[data-route="today"] .goal-card { gap: 14px; }
-  html[data-wide="auto"] #app[data-route="today"] .goal-card__ring svg,
-  html[data-wide="on"] #app[data-route="today"] .goal-card__ring svg { width: 84px; height: 84px; }
-  html[data-wide="auto"] #app[data-route="today"] .goal-card__center b,
-  html[data-wide="on"] #app[data-route="today"] .goal-card__center b { font-size: 20px; }
   html[data-wide="auto"] #app[data-route="today"] .stat-row,
   html[data-wide="on"] #app[data-route="today"] .stat-row { grid-column: 1 / -1; gap: 14px; }
   html[data-wide="auto"] #app[data-route="today"] .stat,
