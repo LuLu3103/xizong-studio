@@ -520,6 +520,12 @@
 
   function changelogSheet() {
     const LOG = [
+      { v: '5.2.1', d: '2026-12-14', items: [
+        '修复：查看批改历史时，现在能同时看到对应的题目、作文原文和当时上传的图片',
+        '修复：图片批改十几篇后提示「本地存储空间不足」——图片改存本地图片库，不再挤占 localStorage；旧记录自动迁移释放空间',
+        '修复：批改结果卡片支持 Markdown 渲染（粗体、标题、列表、引用、表格、代码块），重点更突出',
+        '优化：历史记录显示本次实际使用的模型；历史里可回看原题与原文（图片仅保存在本机，不参与云同步）'
+      ] },
       { v: '5.2.0', d: '2026-12-02', items: [
         '修复：作文批改结果出现重复的空卡片，八段式现在稳定显示 8 张卡',
         '批改结果解析重写：章节内部的编号列表不再被误当成新章节',
@@ -1033,6 +1039,14 @@
     });
     try {
       Store.load(raw, yes);
+      /* 旧版备份文件里可能还带着 base64 作文图片：导入后立刻迁移到图片库 */
+      try {
+        if (global.Writing && typeof global.Writing.migrateLegacyMedia === 'function') {
+          global.Writing.migrateLegacyMedia().then(function () {
+            try { global.App.refresh(); } catch (e3) {}
+          }).catch(function () {});
+        }
+      } catch (e2) {}
       Toast.show('导入完成', 'ok');
       app.refresh();
       global.App.refresh();

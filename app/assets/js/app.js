@@ -558,8 +558,15 @@
         const b = Settings.get('browser', {}) || {};
         if (br && typeof br.setBrowserPref === 'function') br.setBrowserPref(b.mode || 'auto', b.pkg || '');
       } catch (e) {}
-      /* 自动备份：开启后每次打开都覆盖上一次（只保留一份） */
-      try { XZ.AutoBackup.runOnBoot(); } catch (e) { console.warn('自动备份失败', e); }
+      /* 自动备份：开启后每次打开都覆盖上一次（只保留一份）。
+         先等旧版作文图片迁移到 IndexedDB，避免把大段 base64 再复制一份、把 localStorage 撑爆 */
+      try {
+        const mediaReady = (global.Writing && typeof global.Writing.ensureMediaReady === 'function')
+          ? global.Writing.ensureMediaReady() : Promise.resolve();
+        Promise.resolve(mediaReady).catch(function () {}).then(function () {
+          try { XZ.AutoBackup.runOnBoot(); } catch (e) { console.warn('自动备份失败', e); }
+        });
+      } catch (e) { console.warn('自动备份失败', e); }
       /* 后台云同步：开关打开且允许自动同步时，启动即拉取并合并 */
       try {
         if (XZ.Cloud.ready() && Settings.get('cloud.auto', true) !== false) {

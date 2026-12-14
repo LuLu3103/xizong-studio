@@ -297,7 +297,7 @@
 
   /* 内置更新源：随网页版一起放在 GitHub Pages 的 updates/ 目录下，
      目录里放 manifest.json + 安装包，界面不展示、不允许改。
-     manifest.json 的 url 可写相对文件名（如 "xizong-studio-5.2.0.apk"），
+     manifest.json 的 url 可写相对文件名（如 "xizong-studio-5.2.1.apk"），
      会自动按这里的目录补全，所以每次发版只需替换两个文件。
      第二个是历史备份源（Supabase 公开桶），主源取不到时自动回退。 */
   const UPDATE_DEFAULT = {
@@ -1409,8 +1409,8 @@
   })();
 
   /* ======================= 版本 ======================= */
-  const APP_VERSION = '5.2.0';
-  const APP_BUILD = '2026-12-02';
+  const APP_VERSION = '5.2.1';
+  const APP_BUILD = '2026-12-14';
 
   /* ======================= 导出 ======================= */
   global.XZ = {

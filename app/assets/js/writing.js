@@ -73,6 +73,275 @@
     Store.set(KEYS.draft, d);
   }
 
+  /* ======================= 图片媒体库（IndexedDB） =======================
+     图片 base64 体积很大，塞进 localStorage 很快会撞上 5MB 配额（一张手机照片就可能超）。
+     现在 localStorage 的草稿 / 历史只保存图片引用 id，真正的图片数据放进 IndexedDB。
+     不支持 IndexedDB 的环境（个别 file:// 场景）自动退化为内存缓存：本页仍可用，刷新后需重新添加。 */
+  const Media = (function () {
+    const DB_NAME = 'xz-media';
+    const STORE = 'images';
+    const mem = new Map();       /* id -> dataURL（读取缓存，也是无 IDB 时的兜底） */
+    let dbp = null;
+    let broken = false;
+
+    function supported() { return !broken && typeof indexedDB !== 'undefined'; }
+
+    function open() {
+      if (!supported()) return Promise.resolve(null);
+      if (dbp) return dbp;
+      dbp = new Promise((resolve) => {
+        let req;
+        try { req = indexedDB.open(DB_NAME, 1); } catch (e) { broken = true; resolve(null); return; }
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
+        };
+        req.onsuccess = () => { resolve(req.result); };
+        req.onerror = () => { broken = true; resolve(null); };
+        req.onblocked = () => {};
+      });
+      return dbp;
+    }
+
+    function run(mode, fn) {
+      return open().then((db) => {
+        if (!db) return null;
+        return new Promise((resolve) => {
+          try {
+            const tx = db.transaction(STORE, mode);
+            const req = fn(tx.objectStore(STORE));
+            tx.oncomplete = () => resolve(req ? req.result : null);
+            tx.onerror = () => resolve(null);
+            tx.onabort = () => resolve(null);
+          } catch (e) { resolve(null); }
+        });
+      }).catch(() => null);
+    }
+
+    async function put(data, id) {
+      const key = id || ('img-' + XZ.uid());
+      mem.set(key, data);
+      await run('readwrite', (s) => s.put({ id: key, data: data, at: Date.now() }));
+      return key;
+    }
+
+    async function get(id) {
+      if (!id) return '';
+      if (mem.has(id)) return mem.get(id);
+      const row = await run('readonly', (s) => s.get(id));
+      const data = row && typeof row.data === 'string' ? row.data : '';
+      if (data) mem.set(id, data);
+      return data;
+    }
+
+    /* 同步读取已缓存的图片（渲染时用；没缓存则返回空串，调用方先 await get） */
+    function peek(id) {
+      if (!id) return '';
+      if (id.indexOf('data:') === 0) return id;
+      return mem.get(id) || '';
+    }
+
+    async function keys() {
+      const list = await run('readonly', (s) => s.getAllKeys());
+      return Array.isArray(list) ? list.map(String) : [];
+    }
+
+    async function remove(ids) {
+      const arr = Array.isArray(ids) ? ids : [ids];
+      arr.forEach((id) => mem.delete(id));
+      await run('readwrite', (s) => { arr.forEach((id) => s.delete(id)); });
+    }
+
+    /* 清理不再被任何草稿 / 历史引用到的图片 */
+    async function prune(keepSet) {
+      const all = new Set(await keys());
+      mem.forEach((_, id) => all.add(id));
+      const drop = Array.from(all).filter((id) => !keepSet.has(id));
+      if (!drop.length) return 0;
+      drop.forEach((id) => mem.delete(id));
+      await run('readwrite', (s) => { drop.forEach((id) => s.delete(id)); });
+      return drop.length;
+    }
+
+    return { put, get, peek, keys, remove, prune, supported };
+  })();
+
+  /* 草稿里的图片引用：新版是 imageIds / questionImageIds；兼容旧版的 images / questionImages */
+  function draftRefs(draft, kind) {
+    const src = draft && typeof draft === 'object' ? draft : {};
+    const idsKey = kind === 'question' ? 'questionImageIds' : 'imageIds';
+    const legacyKey = kind === 'question' ? 'questionImages' : 'images';
+    const out = [];
+    const push = (v) => { if (typeof v === 'string' && v) out.push(v); };
+    if (Array.isArray(src[idsKey])) src[idsKey].forEach(push);
+    if (Array.isArray(src[legacyKey])) src[legacyKey].forEach(push);
+    return out;
+  }
+
+  function setDraftRefs(kind, refs) {
+    const draft = draftStore();
+    if (kind === 'question') { draft.questionImageIds = refs.slice(); delete draft.questionImages; }
+    else { draft.imageIds = refs.slice(); delete draft.images; }
+    return Store.set(KEYS.draft, draft);
+  }
+
+  function draftHasContent(draft) {
+    return !!(draft && (draft.essay || draft.question || draftRefs(draft, 'essay').length || draftRefs(draft, 'question').length));
+  }
+
+  function readFileAsDataURL(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('图片读取失败'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function resolveRef(ref) {
+    if (typeof ref !== 'string' || !ref) return '';
+    if (ref.indexOf('data:') === 0) return ref;
+    return Media.get(ref);
+  }
+
+  async function resolveRefs(refs) {
+    const out = [];
+    for (let i = 0; i < (refs || []).length; i++) {
+      const data = await resolveRef(refs[i]);
+      if (data) out.push(data);
+    }
+    return out;
+  }
+
+  function mediaSrc(ref) {
+    return Media.peek(ref);
+  }
+
+  /* 旧版把图片 base64 直接存在 localStorage：启动后自动搬到 IndexedDB，把 localStorage 腾出来 */
+  async function migrateImageFields(obj) {
+    let moved = 0;
+    const pairs = [['images', 'imageIds'], ['questionImages', 'questionImageIds']];
+    for (let k = 0; k < pairs.length; k++) {
+      const legacyKey = pairs[k][0];
+      const idsKey = pairs[k][1];
+      if (!Array.isArray(obj[legacyKey])) continue;
+      const ids = Array.isArray(obj[idsKey]) ? obj[idsKey].filter((x) => typeof x === 'string' && x) : [];
+      const legacy = obj[legacyKey];
+      for (let i = 0; i < legacy.length; i++) {
+        const v = legacy[i];
+        if (typeof v !== 'string' || !v) continue;
+        if (v.indexOf('data:') === 0) {
+          const id = 'img-' + XZ.uid();
+          await Media.put(v, id);
+          ids.push(id);
+          moved++;
+        } else if (ids.indexOf(v) < 0) {
+          ids.push(v);
+        }
+      }
+      obj[idsKey] = ids;
+      delete obj[legacyKey];
+    }
+    return moved;
+  }
+
+  function persistAfterMigrate(key, value) {
+    if (Store.set(key, value)) return true;
+    /* 配额仍然紧张时，先移除旧的超大值再写精简后的版本 */
+    Store.remove(key);
+    return Store.set(key, value);
+  }
+
+  let mediaReadyPromise = null;
+  function ensureMediaReady() {
+    if (!mediaReadyPromise) mediaReadyPromise = migrateLegacyMedia();
+    return mediaReadyPromise;
+  }
+
+  async function migrateLegacyMedia() {
+    let moved = 0;
+    try {
+      const draft = Store.get(KEYS.draft, null);
+      if (draft && typeof draft === 'object' && (Array.isArray(draft.images) || Array.isArray(draft.questionImages))) {
+        moved += await migrateImageFields(draft);
+        persistAfterMigrate(KEYS.draft, draft);
+      }
+      const es = Store.get(KEYS.essay, null);
+      if (es && typeof es === 'object') {
+        let changed = false;
+        const recs = [].concat(Array.isArray(es.history) ? es.history : [], Array.isArray(es.drafts) ? es.drafts : []);
+        for (let i = 0; i < recs.length; i++) {
+          const r = recs[i];
+          if (!r || typeof r !== 'object') continue;
+          if (Array.isArray(r.images) || Array.isArray(r.questionImages)) {
+            moved += await migrateImageFields(r);
+            changed = true;
+          }
+        }
+        if (changed) persistAfterMigrate(KEYS.essay, es);
+      }
+      const bak = Store.get(KEYS.autobak, null);
+      if (bak && typeof bak === 'object' && bak.data) {
+        let changed = false;
+        const dk = bak.data.draft;
+        if (dk && typeof dk === 'object' && (Array.isArray(dk.images) || Array.isArray(dk.questionImages))) {
+          moved += await migrateImageFields(dk);
+          changed = true;
+        }
+        const be = bak.data.essay;
+        if (be && typeof be === 'object') {
+          const recs = [].concat(Array.isArray(be.history) ? be.history : [], Array.isArray(be.drafts) ? be.drafts : []);
+          for (let i = 0; i < recs.length; i++) {
+            const r = recs[i];
+            if (!r || typeof r !== 'object') continue;
+            if (Array.isArray(r.images) || Array.isArray(r.questionImages)) {
+              moved += await migrateImageFields(r);
+              changed = true;
+            }
+          }
+        }
+        if (changed) persistAfterMigrate(KEYS.autobak, bak);
+      }
+    } catch (e) { console.warn('迁移旧作文图片失败', e); }
+    if (moved > 0) {
+      try { Toast.show('已把 ' + moved + ' 张作文图片移入本地图片库，释放了存储空间', 'ok'); } catch (e) {}
+      try {
+        if (global.App && typeof global.App.refresh === 'function' && /writing/.test(String(location.hash || ''))) global.App.refresh();
+      } catch (e) {}
+    }
+    return moved;
+  }
+
+  function collectMediaRefs() {
+    const keep = new Set();
+    const add = (arr) => {
+      if (!Array.isArray(arr)) return;
+      arr.forEach((x) => { if (typeof x === 'string' && x && x.indexOf('data:') !== 0) keep.add(x); });
+    };
+    const draft = draftStore();
+    add(draft.imageIds); add(draft.questionImageIds); add(draft.images); add(draft.questionImages);
+    const es = Store.get(KEYS.essay, null) || {};
+    [].concat(Array.isArray(es.history) ? es.history : [], Array.isArray(es.drafts) ? es.drafts : []).forEach((r) => {
+      if (!r) return;
+      add(r.imageIds); add(r.questionImageIds); add(r.images); add(r.questionImages);
+    });
+    const bak = Store.get(KEYS.autobak, null);
+    if (bak && bak.data) {
+      const d = bak.data.draft || {};
+      add(d.imageIds); add(d.questionImageIds); add(d.images); add(d.questionImages);
+      const e = bak.data.essay || {};
+      [].concat(Array.isArray(e.history) ? e.history : [], Array.isArray(e.drafts) ? e.drafts : []).forEach((r) => {
+        if (!r) return;
+        add(r.imageIds); add(r.questionImageIds); add(r.images); add(r.questionImages);
+      });
+    }
+    return keep;
+  }
+
+  async function pruneMedia() {
+    try { await ensureMediaReady(); await Media.prune(collectMediaRefs()); } catch (e) {}
+  }
+
   /* ======================= API ======================= */
   function endpointOf(baseUrl) {
     const base = String(baseUrl || '').trim().replace(/\/+$/, '');
@@ -377,7 +646,7 @@
     const p = activeProvider();
     const pool = selectedOf(p);
     const ready = p && p.apiKey && (pool.length || p.model);
-    const hasDraft = !!(draft.essay || draft.question || (draft.images || []).length || (draft.questionImages || []).length);
+    const hasDraft = draftHasContent(draft);
     const usedModel = state.pickModel || p.model || pool[0] || '';
     return '' +
       '<section class="card card--pad">' +
@@ -521,13 +790,187 @@
     '</section>';
   }
 
+  /* ======================= Markdown 渲染 =======================
+     模型返回的是 Markdown（**粗体**、# 标题、- 列表、| 表格 | 等），
+     以前只做了转义 + 换行，星号井号原文照显示，重点不突出。
+     这里实现一个够用的轻量渲染器：先整体转义防 XSS，再排版。
+     支持：标题 / 粗体 / 斜体 / 删除线 / 行内代码 / 代码块 / 有序无序列表（可嵌套）/
+           引用 / 分隔线 / 链接（仅 http/https/mailto）/ 管道表格 / 【标签】高亮。 */
+  const MD_TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$/;
+
+  function mdInline(raw) {
+    let s = escapeHtml(raw == null ? '' : raw);
+    const stash = [];
+    const hold = (html) => { stash.push(html); return '\u0000' + (stash.length - 1) + '\u0000'; };
+    /* 行内代码先保护，里面的星号下划线不再参与格式解析 */
+    s = s.replace(/`([^`\n]+)`/g, (m, code) => hold('<code>' + code + '</code>'));
+    /* 链接：只放行 http/https/mailto，避免 javascript: 注入 */
+    s = s.replace(/\[([^\]\n]{1,120})\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/g,
+      (m, text, url) => hold('<a class="md-link" href="' + url + '" target="_blank" rel="noopener noreferrer">' + text + '</a>'));
+    s = s.replace(/\*\*\*([^*\n]+?)\*\*\*/g, '<strong><em>$1</em></strong>');
+    s = s.replace(/___([^_\n]+?)___/g, '<strong><em>$1</em></strong>');
+    s = s.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/(^|[^A-Za-z0-9_])__([^_\n]+?)__(?![A-Za-z0-9_])/g, '$1<strong>$2</strong>');
+    s = s.replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
+    s = s.replace(/(^|[^A-Za-z0-9_])_([^_\n]+?)_(?![A-Za-z0-9_])/g, '$1<em>$2</em>');
+    s = s.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
+    /* 保留原有的【标签】高亮（如【原句】【修改与说明】） */
+    s = s.replace(/【([^】\n]{1,20})】/g, '<b class="tag">【$1】</b>');
+    s = s.replace(/\u0000(\d+)\u0000/g, (m, i) => stash[Number(i)] || '');
+    return s;
+  }
+
+  function mdSplitRow(line) {
+    let s = String(line).trim();
+    if (s.charAt(0) === '|') s = s.slice(1);
+    if (s.charAt(s.length - 1) === '|') s = s.slice(0, -1);
+    return s.split('|').map((c) => c.trim());
+  }
+
+  function mdList(lines, start) {
+    const BULLET = /^(\s*)([-*+])[ \t]+(.*)$/;
+    const NUM = /^(\s*)(\d{1,3})[.)][ \t]+(.*)$/;
+    const first = BULLET.exec(lines[start]) || NUM.exec(lines[start]);
+    const ordered = !BULLET.test(lines[start]) && !!NUM.exec(lines[start]);
+    const baseIndent = first[1].length;
+    const items = [];
+    let i = start;
+
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) {
+        let j = i + 1;
+        while (j < lines.length && !lines[j].trim()) j++;
+        const nx = j < lines.length ? (BULLET.exec(lines[j]) || NUM.exec(lines[j])) : null;
+        if (nx && nx[1].length >= baseIndent) { i = j; continue; }
+        break;
+      }
+      const anyList = BULLET.exec(line) || NUM.exec(line);
+      if (anyList) {
+        const ind = anyList[1].length;
+        if (ind > baseIndent) {
+          /* 嵌套列表：挂到上一个条目里 */
+          if (!items.length) break;
+          const sub = mdList(lines, i);
+          items[items.length - 1].parts.push({ html: sub.html });
+          i = sub.next;
+          continue;
+        }
+        const mm = ordered ? NUM.exec(line) : BULLET.exec(line);
+        if (!mm || ind < baseIndent) break;   /* 同级的另一种列表 → 结束本列表 */
+        items.push({ parts: [{ text: mm[3] }] });
+        i++;
+        continue;
+      }
+      /* 列表项的续行（缩进文本或普通补充行） */
+      if (items.length && !/^\s{0,3}(#{1,6}\s|>|```|~~~)/.test(line)) {
+        items[items.length - 1].parts.push({ text: line.trim() });
+        i++;
+        continue;
+      }
+      break;
+    }
+    const tag = ordered ? 'ol' : 'ul';
+    const html = '<' + tag + ' class="md-list">' + items.map((it) =>
+      '<li>' + it.parts.map((p) => p.html || mdInline(p.text)).join('<br>') + '</li>').join('') + '</' + tag + '>';
+    return { html: html, next: i };
+  }
+
+  function mdBlocks(lines) {
+    const out = [];
+    let i = 0;
+    const headingRe = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/;
+    const fenceRe = /^\s{0,3}(```+|~~~+)\s*([\w+#.-]*)\s*$/;
+    const hrRe = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
+    const quoteRe = /^\s{0,3}>\s?/;
+    const ulRe = /^\s{0,3}[-*+]\s+(.*)$/;
+    const olRe = /^\s{0,3}(\d{1,3})[.)]\s+(.*)$/;
+    const blank = (l) => !l || !l.trim();
+    const tableAt = (idx) => idx + 1 < lines.length && lines[idx].indexOf('|') >= 0 && MD_TABLE_SEP.test(lines[idx + 1]);
+    const blockStart = (idx) => {
+      const l = lines[idx];
+      return headingRe.test(l) || fenceRe.test(l) || hrRe.test(l) || quoteRe.test(l) ||
+        ulRe.test(l) || olRe.test(l) || tableAt(idx);
+    };
+
+    while (i < lines.length) {
+      const line = lines[i];
+      if (blank(line)) { i++; continue; }
+
+      let m = fenceRe.exec(line);
+      if (m) {
+        const marker = m[1];
+        const code = [];
+        i++;
+        const closeRe = new RegExp('^\\s{0,3}' + marker.charAt(0) + '{' + marker.length + ',}\\s*$');
+        while (i < lines.length && !closeRe.test(lines[i])) { code.push(lines[i]); i++; }
+        if (i < lines.length) i++;
+        out.push('<pre class="md-pre"><code>' + escapeHtml(code.join('\n')) + '</code></pre>');
+        continue;
+      }
+
+      m = headingRe.exec(line);
+      if (m) {
+        out.push('<h4 class="md-h md-h--' + m[1].length + '">' + mdInline(m[2]) + '</h4>');
+        i++;
+        continue;
+      }
+
+      if (hrRe.test(line)) { out.push('<hr class="md-hr">'); i++; continue; }
+
+      if (tableAt(i)) {
+        const head = mdSplitRow(lines[i]);
+        const aligns = mdSplitRow(lines[i + 1]).map((c) => {
+          const l = c.charAt(0) === ':';
+          const r = c.charAt(c.length - 1) === ':';
+          return l && r ? 'center' : (r ? 'right' : (l ? 'left' : ''));
+        });
+        i += 2;
+        const rows = [];
+        while (i < lines.length && !blank(lines[i]) && lines[i].indexOf('|') >= 0) { rows.push(mdSplitRow(lines[i])); i++; }
+        const cell = (tag, text, idx) => '<' + tag + (aligns[idx] ? ' style="text-align:' + aligns[idx] + '"' : '') + '>' + mdInline(text || '') + '</' + tag + '>';
+        let html = '<div class="md-table-wrap"><table class="md-table"><thead><tr>' +
+          head.map((h, c) => cell('th', h, c)).join('') + '</tr></thead><tbody>';
+        rows.forEach((r) => { html += '<tr>' + head.map((_, c) => cell('td', r[c] || '', c)).join('') + '</tr>'; });
+        html += '</tbody></table></div>';
+        out.push(html);
+        continue;
+      }
+
+      if (quoteRe.test(line)) {
+        const q = [];
+        while (i < lines.length && quoteRe.test(lines[i])) { q.push(lines[i].replace(quoteRe, '')); i++; }
+        out.push('<blockquote class="md-quote">' + mdBlocks(q) + '</blockquote>');
+        continue;
+      }
+
+      if (ulRe.test(line) || olRe.test(line)) {
+        const res = mdList(lines, i);
+        out.push(res.html);
+        i = res.next;
+        continue;
+      }
+
+      /* 普通段落：保留「一句一行」的换行 */
+      const para = [];
+      while (i < lines.length && !blank(lines[i])) {
+        if (para.length && blockStart(i)) break;
+        para.push(lines[i].trim());
+        i++;
+      }
+      out.push('<p>' + para.map(mdInline).join('<br>') + '</p>');
+    }
+    return out.join('');
+  }
+
+  function renderMarkdown(raw) {
+    const src = String(raw == null ? '' : raw).replace(/\r\n?/g, '\n');
+    if (!src.trim()) return '';
+    return mdBlocks(src.split('\n'));
+  }
+
   function formatBody(text) {
-    return escapeHtml(text)
-      .replace(/\n{2,}/g, '</p><p>')
-      .replace(/\n/g, '<br>')
-      .replace(/【([^】]{1,20})】/g, '<b class="tag">【$1】</b>')
-      .replace(/(^|<br>|<\/p><p>)(\d+[．.、])/g, '$1<span class="ol">$2</span>')
-      .replace(/^/, '<p>') + '</p>';
+    return renderMarkdown(text);
   }
 
   /* 统一的结果分节渲染：带「全部展开 / 全部收起」 */
@@ -573,18 +1016,91 @@
     '</button>';
   }
 
+  function mediaImgHtml(srcs, label) {
+    return '<div class="essay-src__imgs">' + srcs.map((src, i) =>
+      '<img class="essay-src__img" src="' + escapeHtml(src) + '" alt="' + escapeHtml(label) + ' ' + (i + 1) + '" loading="lazy">').join('') + '</div>';
+  }
+
+  function sourceBlockHtml(label, iconName, text, refs, opts) {
+    const o = opts || {};
+    const textStr = String(text || '').trim();
+    const srcs = [];
+    (refs || []).forEach((r) => { const s = mediaSrc(r); if (s) srcs.push(s); });
+    const missing = (refs || []).length - srcs.length;
+    let html = '<div class="essay-src__block">' +
+      '<div class="essay-src__label">' + icon(iconName, 'ico--sm') + '<span>' + label + '</span></div>';
+    if (textStr) html += '<div class="essay-src__text">' + escapeHtml(textStr).replace(/\n/g, '<br>') + '</div>';
+    if (srcs.length) html += mediaImgHtml(srcs, o.alt || label);
+    if (!textStr && !srcs.length) {
+      html += '<div class="essay-src__empty">' + escapeHtml(o.emptyText || '未填写') + '</div>';
+    } else if (missing > 0) {
+      html += '<div class="essay-src__empty">另有 ' + missing + ' 张图片不在本机（图片只保存在原设备）</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+
+  /* 历史详情顶部：把这条批改对应的题目、作文原文（以及上传过的图片）一起展示 */
+  function essaySourceHtml(v) {
+    const qRefs = [].concat(
+      Array.isArray(v.questionImageIds) ? v.questionImageIds : [],
+      Array.isArray(v.questionImages) ? v.questionImages : []
+    );
+    const eRefs = [].concat(
+      Array.isArray(v.imageIds) ? v.imageIds : [],
+      Array.isArray(v.images) ? v.images : []
+    );
+    return '<div class="essay-src">' +
+      sourceBlockHtml('题目', 'target', v.question, qRefs, {
+        alt: '题目图片',
+        emptyText: qRefs.length ? '题目图片不在本机（图片只保存在原设备）' : '未填写题目'
+      }) +
+      sourceBlockHtml('作文原文', 'writing', v.essay, eRefs, {
+        alt: '作文图片',
+        emptyText: eRefs.length ? '作文图片不在本机（图片只保存在原设备）' : '这条记录没有保存作文原文（可能是早期版本留下的记录）'
+      }) +
+    '</div>';
+  }
+
+  let viewingSeq = 0;
+  /* 打开一条历史：先把它的图片从 IndexedDB 读进缓存，再整页重绘 */
+  async function openHistoryRecord(h, app) {
+    if (!h) return;
+    const seq = ++viewingSeq;
+    await ensureMediaReady();
+    const ids = [].concat(
+      Array.isArray(h.imageIds) ? h.imageIds : [],
+      Array.isArray(h.questionImageIds) ? h.questionImageIds : [],
+      Array.isArray(h.images) ? h.images : [],
+      Array.isArray(h.questionImages) ? h.questionImages : []
+    );
+    await Promise.all(ids.map((id) => (String(id).indexOf('data:') === 0 ? null : Media.get(id))));
+    if (seq !== viewingSeq) return;
+    state.viewing = h;
+    state.status = 'idle';
+    const target = app || global.App;
+    if (target && typeof target.refresh === 'function') target.refresh();
+  }
+
   function viewingHtml() {
     const v = state.viewing;
     const secs = parseResult(v.result);
-    return scoreCardHtml(secs) +
+    return '<section class="card card--pad">' +
+        '<div class="card__head">' +
+          '<h2 class="card__title">' + icon('book', 'ico--sm') + escapeHtml(v.title || '历史批改') + '</h2>' +
+          '<button class="btn btn--sm btn--ghost" data-act="close-viewing">返回</button>' +
+        '</div>' +
+        '<div class="text-sm text-muted mb-2">' + XZ.fmtDateTime(v.at) + ' · ' + escapeHtml(v.model || '') + '</div>' +
+        essaySourceHtml(v) +
+      '</section>' +
+      scoreCardHtml(secs) +
       '<section class="card card--pad">' +
-      '<div class="card__head">' +
-        '<h2 class="card__title">' + escapeHtml(v.title || '历史批改') + '</h2>' +
-        '<button class="btn btn--sm btn--ghost" data-act="close-viewing">返回</button>' +
-      '</div>' +
-      '<div class="text-sm text-muted mb-2">' + XZ.fmtDateTime(v.at) + ' · ' + escapeHtml(v.model || '') + '</div>' +
-      resultSectionsHtml(secs) +
-    '</section>';
+        '<div class="card__head">' +
+          '<h2 class="card__title">' + icon('check', 'ico--sm') + '批改结果</h2>' +
+          '<button class="btn btn--sm btn--ghost" data-act="close-viewing">返回</button>' +
+        '</div>' +
+        resultSectionsHtml(secs) +
+      '</section>';
   }
 
   /* ======================= 提交 ======================= */
@@ -595,13 +1111,20 @@
     const model = state.pickModel || p.model || selectedOf(p)[0] || '';
     if (!model) { Toast.show('请先选择模型', 'bad'); return; }
 
+    await ensureMediaReady();
     const essay = String(($('#essayBody') || {}).value || '').trim();
     const question = String(($('#essayQuestion') || {}).value || '').trim();
     const draft = draftStore();
-    const images = draft.images || [];
-    const questionImages = draft.questionImages || [];
+    const imageRefs = draftRefs(draft, 'essay');
+    const questionRefs = draftRefs(draft, 'question');
+    const resolved = await Promise.all([resolveRefs(imageRefs), resolveRefs(questionRefs)]);
+    const images = resolved[0];
+    const questionImages = resolved[1];
 
-    if (!essay && !images.length) { Toast.show('请先填写作文或上传作文图片', 'bad'); return; }
+    if (!essay && !images.length) {
+      Toast.show(imageRefs.length ? '作文图片读取失败，请重新添加图片，或直接填写作文文字' : '请先填写作文或上传作文图片', 'bad');
+      return;
+    }
 
     saveDraft({ question: question, essay: essay });
 
@@ -636,10 +1159,12 @@
       state.status = 'done';
       addHistory({
         title: (question || essay || '图片作文').slice(0, 40).replace(/\n/g, ' '),
-        model: p.model,
+        model: model,
         result: text,
         question: question,
-        essay: essay
+        essay: essay,
+        imageIds: imageRefs.slice(),
+        questionImageIds: questionRefs.slice()
       });
       app.refresh();
       Toast.show('批改完成', 'ok');
@@ -661,8 +1186,10 @@
   function addHistory(rec) {
     const d = essayStore();
     d.history.unshift(Object.assign({ id: XZ.uid(), at: Date.now() }, rec));
-    if (d.history.length > 60) d.history.length = 60;
+    let trimmed = false;
+    if (d.history.length > 60) { d.history.length = 60; trimmed = true; }
     saveEssayStore(d);
+    if (trimmed) pruneMedia();
   }
 
   /* ======================= 设置面板 ======================= */
@@ -1091,10 +1618,8 @@
             if (open) {
               const h = essayStore().history.find((x) => x.id === open.dataset.open);
               if (h) {
-                state.viewing = h;
-                state.status = 'idle';
                 XZ.Sheet.close();
-                app.refresh();
+                openHistoryRecord(h, app);
               }
               return;
             }
@@ -1104,9 +1629,12 @@
             const del = e.target.closest('[data-del]');
             if (del) {
               const d2 = essayStore();
-              d2.history = d2.history.filter((x) => x.id !== del.dataset.del);
-              try { XZ.Cloud.markDeleted('essay', del.dataset.del); } catch (e) {}
+              const delId = del.dataset.del;
+              d2.history = d2.history.filter((x) => x.id !== delId);
+              try { XZ.Cloud.markDeleted('essay', delId); } catch (e) {}
               saveEssayStore(d2);
+              if (state.viewing && state.viewing.id === delId) { state.viewing = null; app.refresh(); }
+              pruneMedia();
               XZ.Sheet.close();
               historySheet(app);
               Toast.show('已删除');
@@ -1138,7 +1666,11 @@
             const val = String(($('#rnInput', panel) || {}).value || '').trim();
             const d = essayStore();
             const rec = d.history.find((x) => x.id === id);
-            if (rec) { rec.title = val || '未命名'; saveEssayStore(d); }
+            if (rec) {
+              rec.title = val || '未命名';
+              saveEssayStore(d);
+              if (state.viewing && state.viewing.id === id) state.viewing = rec;
+            }
             XZ.Sheet.close();
             historySheet(app);
             Toast.show('已重命名', 'ok');
@@ -1233,48 +1765,67 @@
     input.accept = 'image/*';
     input.multiple = true;
     input.style.display = 'none';
-    input.addEventListener('change', () => {
+    const cleanup = () => { if (input.parentNode) input.parentNode.removeChild(input); };
+    input.addEventListener('change', async () => {
       const files = Array.from(input.files || []);
-      if (!files.length) return;
-      const draft = draftStore();
-      const key = kind === 'question' ? 'questionImages' : 'images';
-      const list = draft[key] || [];
-      let loaded = 0;
-      files.forEach((file) => {
-        if (file.size > 6 * 1024 * 1024) {
-          Toast.show(file.name + ' 超过 6MB，已跳过', 'bad');
-          return;
-        }
-        const reader = new FileReader();
-        reader.onload = () => {
-          list.push(String(reader.result));
-          loaded++;
-          if (loaded === files.length || loaded > 0) {
-            const patch = {};
-            patch[key] = list.slice(0, 6);
-            saveDraft(patch);
-            paintImages(app);
+      if (!files.length) { cleanup(); return; }
+      try {
+        await ensureMediaReady();
+        const draft = draftStore();
+        const refs = draftRefs(draft, kind).slice();
+        const room = 6 - refs.length;
+        if (room <= 0) { Toast.show('每类图片最多 6 张，可先删除不用的再添加', 'bad'); return; }
+        const accepted = [];
+        files.forEach((file) => {
+          if (file.size > 6 * 1024 * 1024) { Toast.show(file.name + ' 超过 6MB，已跳过', 'bad'); return; }
+          accepted.push(file);
+        });
+        const take = accepted.slice(0, room);
+        if (accepted.length > room) Toast.show('最多 6 张图片，只添加了前 ' + room + ' 张');
+        let added = 0;
+        for (let i = 0; i < take.length; i++) {
+          try {
+            const dataUrl = await readFileAsDataURL(take[i]);
+            const id = 'img-' + XZ.uid();
+            await Media.put(dataUrl, id);
+            refs.push(id);
+            added++;
+          } catch (e) {
+            Toast.show((take[i].name || '图片') + ' 读取失败，已跳过', 'bad');
           }
-        };
-        reader.onerror = () => { Toast.show('图片读取失败', 'bad'); };
-        reader.readAsDataURL(file);
-      });
-      setTimeout(() => { if (input.parentNode) input.parentNode.removeChild(input); }, 1500);
+        }
+        if (added) {
+          setDraftRefs(kind, refs);
+          await paintImages(app);
+          if (!Media.supported()) Toast.show('当前环境无法长期保存图片，刷新页面后需要重新添加', 'bad');
+          else Toast.show('已添加 ' + added + ' 张图片', 'ok');
+        }
+      } catch (e) {
+        Toast.show('图片添加失败：' + ((e && e.message) || e), 'bad');
+      } finally {
+        setTimeout(cleanup, 800);
+      }
     });
     document.body.appendChild(input);
     input.click();
   }
 
-  function paintImages(app) {
+  async function paintImages(app) {
     const strip = $('#imageStrip');
     if (!strip) return;
+    await ensureMediaReady();
     const draft = draftStore();
-    const imgs = (draft.images || []).map((src, i) =>
-      '<div class="thumb"><img src="' + src + '" alt=""><button class="thumb__del" data-del-img="' + i + '" aria-label="删除">' +
-        icon('close', 'ico--sm') + '</button></div>').join('');
-    const qimgs = (draft.questionImages || []).map((src, i) =>
-      '<div class="thumb thumb--q"><img src="' + src + '" alt=""><span class="thumb__tag">题</span>' +
-        '<button class="thumb__del" data-del-qimg="' + i + '" aria-label="删除">' + icon('close', 'ico--sm') + '</button></div>').join('');
+    const eRefs = draftRefs(draft, 'essay');
+    const qRefs = draftRefs(draft, 'question');
+    const data = await Promise.all([Promise.all(eRefs.map(resolveRef)), Promise.all(qRefs.map(resolveRef))]);
+    const imgs = data[0].map((src, i) => src
+      ? '<div class="thumb"><img src="' + escapeHtml(src) + '" alt=""><button class="thumb__del" data-del-img="' + i + '" aria-label="删除">' +
+          icon('close', 'ico--sm') + '</button></div>'
+      : '').join('');
+    const qimgs = data[1].map((src, i) => src
+      ? '<div class="thumb thumb--q"><img src="' + escapeHtml(src) + '" alt=""><span class="thumb__tag">题</span>' +
+          '<button class="thumb__del" data-del-qimg="' + i + '" aria-label="删除">' + icon('close', 'ico--sm') + '</button></div>'
+      : '').join('');
     strip.innerHTML = qimgs + imgs;
   }
 
@@ -1300,7 +1851,7 @@
       const histBtn = e.target.closest('[data-hist]');
       if (histBtn) {
         const h = essayStore().history.find((x) => x.id === histBtn.dataset.hist);
-        if (h) { state.viewing = h; app.refresh(); }
+        if (h) openHistoryRecord(h, app);
         return;
       }
 
@@ -1314,18 +1865,20 @@
 
       const delImg = e.target.closest('[data-del-img]');
       if (delImg) {
-        const draft = draftStore();
-        (draft.images || []).splice(Number(delImg.dataset.delImg), 1);
-        saveDraft({ images: draft.images || [] });
+        const refs = draftRefs(draftStore(), 'essay');
+        refs.splice(Number(delImg.dataset.delImg), 1);
+        setDraftRefs('essay', refs);
         paintImages(app);
+        pruneMedia();
         return;
       }
       const delQ = e.target.closest('[data-del-qimg]');
       if (delQ) {
-        const draft = draftStore();
-        (draft.questionImages || []).splice(Number(delQ.dataset.delQimg), 1);
-        saveDraft({ questionImages: draft.questionImages || [] });
+        const refs = draftRefs(draftStore(), 'question');
+        refs.splice(Number(delQ.dataset.delQimg), 1);
+        setDraftRefs('question', refs);
         paintImages(app);
+        pruneMedia();
         return;
       }
 
@@ -1342,7 +1895,9 @@
       if (name === 'new-essay') {
         /* 保留当前内容为一条草稿记录，再清空文本框开始新作文 */
         const cur = draftStore();
-        const has = cur.essay || cur.question || (cur.images || []).length || (cur.questionImages || []).length;
+        const curE = draftRefs(cur, 'essay');
+        const curQ = draftRefs(cur, 'question');
+        const has = draftHasContent(cur);
         if (has) {
           const d2 = essayStore();
           d2.drafts = Array.isArray(d2.drafts) ? d2.drafts : [];
@@ -1350,16 +1905,17 @@
             id: XZ.uid(), at: Date.now(),
             title: (cur.question || cur.essay || '图片作文').slice(0, 40).replace(/\n/g, ' '),
             question: cur.question || '', essay: cur.essay || '',
-            images: cur.images || [], questionImages: cur.questionImages || []
+            imageIds: curE.slice(), questionImageIds: curQ.slice()
           });
           if (d2.drafts.length > 30) d2.drafts.length = 30;
           saveEssayStore(d2);
         }
-        saveDraft({ question: '', essay: '', images: [], questionImages: [] });
+        Store.set(KEYS.draft, { question: '', essay: '', imageIds: [], questionImageIds: [] });
         state.status = 'idle';
         state.sections = null;
         state.raw = '';
         state.viewing = null;
+        pruneMedia();
         app.refresh();
         Toast.show('已保存为草稿，可以写新作文了', 'ok');
         return;
@@ -1413,7 +1969,8 @@
   global.Writing = {
     render, mount,
     essayStore, saveEssayStore, activeProvider, draftStore, saveDraft,
-    parseResult, settingsSheet, historySheet,
+    parseResult, renderMarkdown, settingsSheet, historySheet, openHistoryRecord,
+    Media, draftRefs, migrateLegacyMedia, ensureMediaReady,
     state
   };
 })(window);
